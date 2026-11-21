@@ -381,13 +381,6 @@ public final class VPNViewModel: ObservableObject {
 
     // MARK: One Connect button
 
-    /// Which way the home screen's Connect button goes: gaming mode (the
-    /// whole Mac at the packet level) or the system proxy. Only read when a
-    /// connection starts, so the switch is locked while one is up.
-    @Published public var gamingPreferred = UserDefaults.standard.bool(forKey: "sweep.gamingMode") {
-        didSet { UserDefaults.standard.set(gamingPreferred, forKey: "sweep.gamingMode") }
-    }
-
     private var gamingActive: Bool { gameState == .starting || gameState == .running }
     private var proxyRouteActive: Bool {
         systemProxyEnabled || (armSystemProxyWhenReady && !warpState.isFailed)
@@ -407,14 +400,11 @@ public final class VPNViewModel: ObservableObject {
         if connectionActive {
             if game != nil { setGameMode(enabled: false) }
             if systemProxyEnabled || armSystemProxyWhenReady { setEverythingThroughWarp(false) }
-        } else if gamingPreferred {
+        } else {
+            // Gaming mode is the only way to connect; the system-proxy route
+            // is no longer offered from the home screen.
             systemProxyError = nil
             setGameMode(enabled: true)
-        } else {
-            // A failed gaming run leaves its reason on screen; it is not this
-            // connection's reason.
-            if gameState != .stopped { setGameMode(enabled: false) }
-            setEverythingThroughWarp(true)
         }
     }
 
@@ -559,19 +549,6 @@ public final class VPNViewModel: ObservableObject {
 
     public func setEverythingThroughWarp(_ on: Bool) { setWarp(enabled: on) }
 
-    /// Gaming mode on iOS is about which transport carries the tunnel.
-    ///
-    /// The packet tunnel already carries every packet, UDP included, so games
-    /// work in the ordinary mode. Gaming mode carries it over WireGuard where
-    /// the network allows, so a change of network path does not reset the
-    /// connections inside it (see `WarpController.gaming`). Opt-in: it keeps
-    /// the radio busier. Same name and defaults key as the Mac's switch, and
-    /// like it only read when a connection starts: the home screen locks the
-    /// switch while one is up.
-    @Published public var gamingPreferred = UserDefaults.standard.bool(forKey: "sweep.gamingMode") {
-        didSet { UserDefaults.standard.set(gamingPreferred, forKey: "sweep.gamingMode") }
-    }
-
     // What the home screen's one button needs, under the Mac's names.
     public var connectionActive: Bool { systemProxyEnabled }
     public var connectionEstablished: Bool { warpState == .running }
@@ -584,7 +561,9 @@ public final class VPNViewModel: ObservableObject {
         options = o
         guard enabled else { warp.stop(); return }
         if warp.sni != options.warpSNI { warp = WarpController(sni: options.warpSNI) }
-        warp.gaming = gamingPreferred
+        // Always the gaming transport: WireGuard where the network allows, so a
+        // change of network path does not reset the connections inside it.
+        warp.gaming = true
         warp.start { [weak self] st in Task { @MainActor in self?.warpState = st } }
     }
 

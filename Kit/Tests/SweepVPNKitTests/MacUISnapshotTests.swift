@@ -144,27 +144,25 @@ final class MacUISnapshotTests: XCTestCase {
                                filterExtensionID: model.filterExtensionID).body
     }
 
-    /// The home screen has one Connect button; the gaming switch only picks
-    /// which mode it starts. The test host has no bundled usque, so each mode
-    /// fails to start, and which one failed says which one was asked for.
-    func testConnectFollowsTheGamingSwitch() {
+    /// Gaming mode is the only way to connect. The test host has no bundled
+    /// usque, so the start fails, and *which* mode failed says which one Connect
+    /// asked for: it must be gaming mode, never the proxy.
+    func testConnectAlwaysStartsGamingMode() {
         let model = makeModel(state: .disconnected, servers: servers())
-        defer { model.setEverythingThroughWarp(false); model.gamingPreferred = false }
+        defer { model.setEverythingThroughWarp(false) }
 
-        model.gamingPreferred = true
         model.toggleConnection()
-        XCTAssertTrue(model.gameState.isFailed, "gaming on: Connect must start gaming mode")
-        XCTAssertFalse(model.options.warpEnabled, "gaming mode must not start the proxy's WARP")
+        XCTAssertTrue(model.gameState.isFailed, "Connect must start gaming mode")
+        XCTAssertFalse(model.options.warpEnabled, "Connect must not start the proxy's WARP")
+        XCTAssertFalse(model.options.localProxyEnabled, "Connect must not start the local proxy")
         XCTAssertFalse(model.connectionActive, "a failed start leaves the button on Connect")
 
-        model.gamingPreferred = false
-        model.toggleConnection()
-        XCTAssertEqual(model.gameState, .stopped, "gaming off: Connect must not touch gaming mode")
-        XCTAssertTrue(model.options.warpEnabled, "gaming off: Connect must start WARP for the proxy")
-        XCTAssertTrue(model.options.localProxyEnabled)
+        model.toggleConnection()   // a retry goes the same way
+        XCTAssertTrue(model.gameState.isFailed)
+        XCTAssertFalse(model.options.warpEnabled)
     }
 
-    func testConnectedStatesLockTheModeAndDisconnect() {
+    func testConnectedStatesDisconnect() {
         let model = makeModel(state: .disconnected, servers: servers())
         model.gameState = .running
         XCTAssertTrue(model.connectionActive)
@@ -176,7 +174,7 @@ final class MacUISnapshotTests: XCTestCase {
         XCTAssertFalse(model.connectionActive)
     }
 
-    func testProxyHomePanelRendersBothModes() throws {
+    func testProxyHomePanelRendersEachState() throws {
         let model = makeModel(state: .disconnected, servers: servers())
         model.warpRegistered = true
         func shot(_ name: String) throws -> NSImage {

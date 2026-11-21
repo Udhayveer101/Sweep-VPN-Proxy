@@ -103,7 +103,7 @@ struct WarpSetupGuide: View {
                     step(3, "Connect", done: false) {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Tap the power button on the main screen. The first time, iOS asks to add a VPN configuration: choose **Allow**.")
-                            Text("**Games:** turn on **Gaming** under the button first. It keeps game connections up when the network changes path.")
+                            Text("Game connections stay up when the network changes path.")
                             Text("Every app then goes through Cloudflare WARP inside HTTPS that names an ordinary site. It keeps running after you close Sweep.")
                                 .foregroundStyle(.secondary)
                         }
@@ -111,8 +111,7 @@ struct WarpSetupGuide: View {
                     #else
                     step(3, "Connect", done: false) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("**Whole Mac:** press the power button on the main screen. macOS asks for your password to change the network setting.")
-                            Text("**Games:** turn on **Gaming** next to the button first. It routes everything, including the traffic games send outside the proxy.")
+                            Text("**Whole Mac:** press the power button on the main screen. macOS asks for your admin password to change routing. Everything goes through WARP, including the traffic games send outside a proxy.")
                             Text("**One app only:** Settings ▸ **Advanced proxy** ▸ turn on **WARP** and **Local proxy**, then set that app's SOCKS5 proxy to `127.0.0.1` port `\(String(model.options.localProxyPort))`.")
                             Text("Sweep undoes the network change when it quits.")
                                 .foregroundStyle(.secondary)

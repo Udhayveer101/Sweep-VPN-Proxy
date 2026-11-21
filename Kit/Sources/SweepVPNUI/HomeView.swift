@@ -250,61 +250,20 @@ struct ProxyHomePanel: View {
         if model.gameState == .running { return ("This Mac's IPv4 internet traffic goes through WARP, games included. The local network stays direct.", false) }
         if model.systemProxyEnabled { return ("Apps that use the system proxy go through WARP.", false) }
         if model.connectionActive { return ("Starting WARP…", false) }
-        return (model.gamingPreferred
-                ? "Gaming routes the whole Mac, so games work too."
-                : "Routes apps that use the system proxy.", false)
+        return ("Routes the whole Mac through WARP, so games work too.", false)
         #else
-        // The packet tunnel carries every app in both modes; Gaming changes
-        // what carries the tunnel (see VPNViewModel.gamingPreferred).
+        // There is one way to connect: the packet tunnel, held steady for games.
         let device = DeviceNoun.current
         if case .failed(let why) = model.warpState { return (why, true) }
         if let why = model.systemProxyError { return (why, true) }
-        if up {
-            return (model.gamingPreferred
-                    ? "Everything on this \(device) goes through WARP, held steady for games."
-                    : "Everything on this \(device) goes through WARP.", false)
-        }
+        if up { return ("Everything on this \(device) goes through WARP, held steady for games.", false) }
         if model.connectionActive { return ("Starting WARP…", false) }
-        return (model.gamingPreferred
-                ? "Gaming keeps game connections up when the network changes path."
-                : "Routes every app on this \(device) through WARP.", false)
-        #endif
-    }
-
-    private var pillHelp: String {
-        if model.connectionActive { return "Disconnect to change mode" }
-        #if os(macOS)
-        return "On: the whole Mac is routed, so games work. Off: apps that use the system proxy."
-        #else
-        return "On: the tunnel runs over WireGuard where the network allows. Uses a little more battery."
+        return ("Routes every app on this \(device) through WARP and keeps game connections up when the network changes path.", false)
         #endif
     }
 
     private var orbPhase: PowerOrb.Phase {
         up ? .on : (model.connectionActive ? .starting : .off)
-    }
-
-    /// The mode switch, as a pill under the button: the logo, its name and
-    /// the switch. Dimmed and locked while a connection is up.
-    private var gamingPill: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "gamecontroller.fill")
-                .foregroundStyle(model.gamingPreferred ? Midnight.good : .secondary)
-                .accessibilityHidden(true)
-            Text("Gaming").foregroundStyle(.secondary)
-            Toggle("Gaming mode", isOn: $model.gamingPreferred)
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .tint(Midnight.good)
-        }
-        .font(.callout.weight(.medium))
-        .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 9)
-        .background(Midnight.card, in: Capsule())
-        .opacity(model.connectionActive ? 0.6 : 1)
-        .disabled(model.connectionActive)
-        .help(pillHelp)
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Chooses how the next connection routes traffic")
     }
 
     var body: some View {
@@ -325,13 +284,7 @@ struct ProxyHomePanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 40, alignment: .top)
             }
-            if model.warpRegistered {
-                gamingPill
-                Text("Disconnect to change mode.")
-                    .font(.caption).foregroundStyle(.tertiary)
-                    .opacity(model.connectionActive ? 1 : 0)
-                    .accessibilityHidden(!model.connectionActive)
-            } else {
+            if !model.warpRegistered {
                 Button { model.activeSheet = .onboarding } label: {
                     Text("Set up WARP").font(.headline).frame(maxWidth: 220, minHeight: 44)
                 }

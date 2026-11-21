@@ -68,7 +68,7 @@ type app struct {
 	updateNotice string // what the last update did, until dismissed
 	installing   bool
 
-	mStatus, mRoute, mGame, mSetup, mStartup, mUpdate *systray.MenuItem
+	mStatus, mGame, mSetup, mStartup, mUpdate *systray.MenuItem
 }
 
 func main() {
@@ -234,11 +234,8 @@ func (a *app) onReady() {
 	a.mStatus = systray.AddMenuItem("Off", "")
 	a.mStatus.Disable()
 	systray.AddSeparator()
-	a.mRoute = systray.AddMenuItemCheckbox("Route this PC through WARP", "Send all traffic that uses the Windows proxy through Cloudflare WARP", false)
-	a.mGame = systray.AddMenuItemCheckbox("Gaming mode", "Send everything, games and their UDP included, through WARP. Needs administrator rights.", false)
+	a.mGame = systray.AddMenuItem("Connect", "Send everything, games and their UDP included, through WARP. Needs administrator rights.")
 	a.mSetup = systray.AddMenuItem("Set up WARP…", "Register this PC with Cloudflare WARP (free, no account)")
-	info := systray.AddMenuItem(fmt.Sprintf("Proxy for single apps: 127.0.0.1:%d (HTTP)", proxyPort), "")
-	info.Disable()
 	systray.AddSeparator()
 	a.mStartup = systray.AddMenuItemCheckbox("Start with Windows", "", startsWithWindows())
 	a.mUpdate = systray.AddMenuItem("Update available…", "Download and install a newer version of Sweep VPN")
@@ -252,8 +249,6 @@ func (a *app) onReady() {
 
 	if startInGameMode && a.registered() {
 		go a.setGameMode(true)
-	} else if getBool("Enabled") && a.registered() {
-		go a.setEnabled(true)
 	}
 	if openAtStart {
 		if !a.registered() {
@@ -290,10 +285,8 @@ func (a *app) onReady() {
 			select {
 			case <-mOpen.ClickedCh:
 				a.ui.show()
-			case <-a.mRoute.ClickedCh:
-				go a.setEnabled(!a.mRoute.Checked())
 			case <-a.mGame.ClickedCh:
-				go a.setGameMode(!a.mGame.Checked())
+				go a.toggleGame()
 			case <-a.mUpdate.ClickedCh:
 				go a.installUpdate()
 			case <-a.mSetup.ClickedCh:
@@ -512,27 +505,12 @@ func (a *app) wireGuard(register bool) string {
 // gameInterface is the wintun device name usque creates for nativetun.
 const gameInterface = "usque"
 
-func (a *app) setEnabled(on bool) {
-	if on && !a.registered() {
-		a.changed()
-		a.ui.show()
-		a.ui.openSheet("setup")
-		return
-	}
-	setBool("Enabled", on)
-	if !on {
-		a.stopProxy()
-		a.warp.Stop()
-		a.changed()
-		return
-	}
-	a.stopGame()
+// toggleGame is the one Connect/Disconnect, for the window and the tray.
+func (a *app) toggleGame() {
 	a.mu.Lock()
-	a.enabled, a.proxyError = true, ""
+	on := !a.gameOn
 	a.mu.Unlock()
-	a.changed()
-	a.warp.SetMode(false, "0", a.sni(), "")
-	a.warp.Start()
+	a.setGameMode(on)
 }
 
 // stopProxy takes the Windows proxy down, leaving WARP to the caller.
@@ -632,10 +610,13 @@ func (a *app) changed() {
 	systray.SetTooltip(truncate("Sweep VPN — "+title, 120))
 	a.mStatus.SetTitle(truncate(title, 90))
 	a.mu.Lock()
-	enabled, game, update := a.enabled, a.gameOn, a.update
+	game, update := a.gameOn, a.update
 	a.mu.Unlock()
-	check(a.mRoute, enabled)
-	check(a.mGame, game)
+	if game {
+		a.mGame.SetTitle("Disconnect")
+	} else {
+		a.mGame.SetTitle("Connect")
+	}
 	if a.registered() {
 		a.mSetup.SetTitle("WARP is set up")
 		a.mSetup.Disable()

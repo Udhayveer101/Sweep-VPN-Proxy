@@ -56,12 +56,6 @@ svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width:
 .orb.on { color: var(--green); box-shadow: inset 0 0 0 4px currentColor, 0 0 44px color-mix(in srgb, var(--green) 35%, transparent); }
 .orb .arc { position: absolute; inset: 2px; border-radius: 50%; border: 4px solid transparent; border-top-color: currentColor; display: none; }
 .orb.starting .arc { display: block; animation: spin 1.1s linear infinite; }
-.pill { display: flex; align-items: center; gap: 10px; padding: 9px 10px 9px 16px; border-radius: 999px;
-  background: var(--card); color: var(--secondary); font-size: 14px; font-weight: 500; }
-.pill svg { fill: currentColor; stroke: none; }
-.pill.preferred svg { color: var(--green); }
-.pill.locked { opacity: .6; }
-.pill .switch input:checked + i { background: var(--green); }
 .tertiary { font-size: 12px; color: var(--tertiary); }
 .caption { font-size: 12px; color: var(--secondary); }
 .caption2 { font-size: 11px; color: var(--secondary); }
@@ -188,13 +182,6 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
       <div class="headline" id="headline"></div>
       <div class="detail selectable" id="detail"></div>
     </div>
-    <label class="pill" id="pill">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10a5 5 0 0 1 4.9 4l.9 4.6a2.6 2.6 0 0 1-4.5 2.2L16.2 16H7.8l-2.1 1.8a2.6 2.6 0 0 1-4.5-2.2L2.1 11A5 5 0 0 1 7 7zm0 3v1.5H5.5v1.5H7V14.5h1.5V13H10v-1.5H8.5V10H7zm8.5 0a1 1 0 1 0 0 2 1 1 0 0 0 0-2zm2 2.5a1 1 0 1 0 0 2 1 1 0 0 0 0-2z"/></svg>
-      <span>Gaming</span>
-      <span class="switch"><input type="checkbox" id="gaming" aria-label="Gaming mode"
-        onchange="sweep('setGamingPreferred', this.checked)"><i></i></span>
-    </label>
-    <div class="tertiary" id="modeNote">Disconnect to change mode.</div>
     <button class="primary hidden" id="setupBtn" style="max-width:220px" onclick="openSheet('setup')">Set up WARP</button>
   </section>
 
@@ -218,35 +205,26 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
       <div class="group">
         <div class="r"><span class="label">Status</span><span class="value" id="sRegistered"></span></div>
         <div class="r"><button class="link" id="sSetupBtn" onclick="openSheet('setup')"></button></div>
-        <div class="r"><span class="foot">The proxy needs a free WARP registration. The guide walks through it and takes any optional keys.</span></div>
+        <div class="r"><span class="foot">Gaming mode needs a free WARP registration. The guide walks through it and takes any optional keys.</span></div>
       </div>
 
       <div class="section-title">Gaming</div>
       <div class="group">
-        <div class="r"><span class="label">Gaming mode</span>
-          <label class="switch"><input type="checkbox" id="sGame" onchange="sweep('setGame', this.checked)"><i></i></label></div>
         <div class="r hidden" id="sGameStatusRow"><span class="foot selectable" id="sGameStatus"></span></div>
         <div class="r"><span class="label">Disguise</span>
           <select id="sDisguise" onchange="sweep('setDisguise', this.value)">
             <option value="standby">Reconnect on drops (recommended)</option>
             <option value="rotate">Rotate flows early</option>
           </select></div>
-        <div class="r"><span class="foot">Routes the whole PC, games included, through WARP at the packet level, so traffic games send over UDP is carried too — the proxy mode below cannot do that. Needs administrator rights (Windows asks), and turns the proxy mode off while it runs. Reconnecting on drops rebuilds the tunnel each time the network drops it, in about a second, and is the right choice for games. Rotating flows retires each tunnel before the network can drop it, but measured cost is a stall every minute or two — fine for downloads, bad for a game. Change the disguise with gaming mode off.</span></div>
+        <div class="r"><span class="foot">Routes the whole PC, games included, through WARP at the packet level, so traffic games send over UDP is carried too. Needs administrator rights (Windows asks). Reconnecting on drops rebuilds the tunnel each time the network drops it, in about a second, and is the right choice for games. Rotating flows retires each tunnel before the network can drop it, but measured cost is a stall every minute or two — fine for downloads, bad for a game. Change the disguise while disconnected.</span></div>
       </div>
 
-      <div class="section-title">Proxy</div>
+      <div class="section-title">Connection</div>
       <div class="group">
-        <div class="r"><span class="label">Route this whole PC through WARP</span>
-          <label class="switch"><input type="checkbox" id="sRoute" onchange="sweep('setRouting', this.checked)"><i></i></label></div>
-        <div class="r hidden" id="sProxyErrRow"><span class="foot error selectable" id="sProxyErr"></span></div>
-        <div class="r hidden" id="sWarpStatusRow"><span class="foot selectable" id="sWarpStatus"></span></div>
-        <div class="r"><span class="foot">Starts WARP and sets the Windows proxy to it. Edge, Chrome, Firefox on default settings and most apps follow it; apps that ignore the system proxy — and UDP, which most games use — are unaffected (that is what gaming mode is for). Sweep puts your own proxy settings back when you turn this off, quit, or after a crash.</span></div>
         <div class="r col"><span class="label">WARP SNI</span>
           <input type="text" class="mono" id="sSNI" spellcheck="false" autocomplete="off"
                  onchange="sweep('setSNI', this.value)"></div>
         <div class="r"><span class="foot">Sends traffic to Cloudflare WARP inside HTTPS that names an ordinary site, which the network filter lets through. Change the SNI with WARP off.</span></div>
-        <div class="r"><span class="label">Proxy for single apps</span><span class="value mono selectable" id="sPort"></span></div>
-        <div class="r"><span class="foot">Point an individual app's HTTP proxy at this address to send only that app through WARP. It listens on this PC only.</span></div>
       </div>
 
       <div class="section-title">This PC</div>
@@ -382,22 +360,19 @@ function headline(s, up, active, failed) {
 }
 function detail(s, active) {
   if (s.gameState === "failed") return [s.gameStatus || "Gaming mode failed.", true];
-  if (s.proxyError) return [s.proxyError, true];
   if (!s.game && s.warp === "failed") return [s.status || "WARP failed.", true];
   if (s.gameBusy) return ["Windows will ask for administrator rights.", false];
   if (s.game && s.gameState === "running") return ["This PC's IPv4 internet traffic goes through WARP, games included. The local network stays direct.", false];
-  if (s.proxyOn) return ["Apps that use the Windows proxy go through WARP.", false];
   if (active) return ["Starting WARP…", false];
   if (!s.registered) return ["Register this PC with Cloudflare WARP to begin. It is free.", false];
-  return [s.gamingPreferred ? "Gaming routes the whole PC, so games work too."
-                            : "Routes apps that use the Windows proxy.", false];
+  return ["Routes the whole PC through WARP, games and their UDP included.", false];
 }
 
 function render(s) {
   S = s;
-  const up = s.proxyOn || (s.game && s.gameState === "running");
-  const active = s.routing || s.game || s.gameBusy;
-  const failed = s.warp === "failed" || s.gameState === "failed" || !!s.proxyError;
+  const up = s.game && s.gameState === "running";
+  const active = s.game || s.gameBusy;
+  const failed = s.warp === "failed" || s.gameState === "failed";
   document.body.className = up ? "" : "neutral";
   document.documentElement.style.setProperty("--tint", up ? "var(--green)" : failed ? "var(--red)" : "transparent");
 
@@ -410,13 +385,6 @@ function render(s) {
   $("headline").textContent = headline(s, up, active, failed);
   const [text, isError] = detail(s, active);
   $("detail").textContent = text; $("detail").classList.toggle("error", isError);
-  const pill = $("pill");
-  show(pill, s.registered);
-  pill.classList.toggle("preferred", s.gamingPreferred); pill.classList.toggle("locked", active);
-  pill.title = active ? "Disconnect to change mode"
-    : "On: the whole PC is routed, so games work (needs administrator rights). Off: apps that use the Windows proxy.";
-  $("gaming").checked = s.gamingPreferred; $("gaming").disabled = active;
-  show($("modeNote"), s.registered); $("modeNote").style.visibility = active ? "visible" : "hidden";
   show($("setupBtn"), !s.registered);
   show($("errRow"), !!s.lastError);
   $("errText").textContent = s.lastError || "";
@@ -436,18 +404,13 @@ function render(s) {
   // Settings
   $("sRegistered").textContent = s.registered ? "Registered on this PC" : "Not set up";
   $("sSetupBtn").textContent = s.registered ? "Open setup guide" : "Set up WARP";
-  const game = $("sGame"); game.checked = s.game; game.disabled = !s.registered || s.gameBusy;
   $("sDisguise").value = s.disguise; $("sDisguise").disabled = s.game;
   show($("sGameStatusRow"), !!s.gameStatus);
   $("sGameStatus").textContent = s.gameStatus || "";
   $("sGameStatus").classList.toggle("error", s.gameState === "failed");
-  const route = $("sRoute"); route.checked = s.routing; route.disabled = !s.registered || s.game;
-  show($("sProxyErrRow"), !!s.proxyError); $("sProxyErr").textContent = s.proxyError || "";
-  show($("sWarpStatusRow"), !!s.status && !s.game); $("sWarpStatus").textContent = s.status || "";
   const sni = $("sSNI");
   if (document.activeElement !== sni) sni.value = s.sni;
-  sni.disabled = s.routing || s.game;
-  $("sPort").textContent = "127.0.0.1:" + s.port;
+  sni.disabled = s.game;
   $("sStartup").checked = s.startup;
   $("sTray").checked = s.keepInTray;
   $("sVersion").textContent = s.version;

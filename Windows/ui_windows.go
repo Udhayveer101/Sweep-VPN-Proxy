@@ -256,11 +256,8 @@ func (w *window) eval(js string) {
 type uiState struct {
 	Version         string `json:"version"`
 	Registered      bool   `json:"registered"`
-	Routing         bool   `json:"routing"`
-	ProxyOn         bool   `json:"proxyOn"`
 	Warp            string `json:"warp"`
 	Status          string `json:"status"`
-	ProxyError      string `json:"proxyError"`
 	LastError       string `json:"lastError"`
 	Game            bool   `json:"game"`
 	GameState       string `json:"gameState"`
@@ -268,14 +265,12 @@ type uiState struct {
 	GameBusy        bool   `json:"gameBusy"`
 	Disguise        string `json:"disguise"`
 	SNI             string `json:"sni"`
-	Port            int    `json:"port"`
 	Startup         bool   `json:"startup"`
 	KeepInTray      bool   `json:"keepInTray"`
 	Update          string `json:"update"`
 	UpdateState     string `json:"updateState"`
 	UpdateError     string `json:"updateError"`
 	UpdateNotice    string `json:"updateNotice"`
-	GamingPreferred bool   `json:"gamingPreferred"`
 	SetupBusy       bool   `json:"setupBusy"`
 	SetupError      string `json:"setupError"`
 	Sheet           string `json:"sheet,omitempty"`
@@ -287,17 +282,15 @@ func (a *app) snapshot() uiState {
 	if getBool("GameRotate") {
 		disguise = "rotate"
 	}
-	s := uiState{Version: version, Registered: a.registered(), SNI: a.sni(), Port: proxyPort,
-		Startup: startsWithWindows(), KeepInTray: getBoolDefault("KeepInTray", true), Disguise: disguise,
-		GamingPreferred: getBool("GamingPreferred")}
+	s := uiState{Version: version, Registered: a.registered(), SNI: a.sni(),
+		Startup: startsWithWindows(), KeepInTray: getBoolDefault("KeepInTray", true), Disguise: disguise}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s.Routing, s.ProxyOn = a.enabled, a.proxyOn
 	s.Warp = [...]string{"stopped", "starting", "running", "failed"}[a.warpState]
 	if a.enabled || a.gameOn || a.warpState != Stopped {
 		s.Status = status
 	}
-	s.ProxyError, s.LastError = a.proxyError, a.lastError
+	s.LastError = a.lastError
 	s.Game, s.GameState, s.GameBusy = a.gameOn, a.gameState, a.gameBusy
 	if a.gameOn {
 		s.GameStatus = status
@@ -317,31 +310,11 @@ func (a *app) handle(action, arg string) {
 	on := arg == "true"
 	switch action {
 	case "toggle":
-		// The home screen's one button (VPNViewModel.toggleConnection): off if
-		// anything is on, otherwise on in the mode the Gaming pill picks.
-		a.mu.Lock()
-		routing, game := a.enabled, a.gameOn
-		a.mu.Unlock()
-		switch {
-		case game:
-			a.setGameMode(false)
-		case routing:
-			a.setEnabled(false)
-		case getBool("GamingPreferred"):
-			a.setGameMode(true)
-		default:
-			a.setEnabled(true)
-		}
-	case "setGamingPreferred":
-		setBool("GamingPreferred", on)
+		a.toggleGame() // the home screen's one button
 	case "dismissNotice":
 		a.mu.Lock()
 		a.updateNotice = ""
 		a.mu.Unlock()
-	case "setRouting":
-		a.setEnabled(on)
-	case "setGame":
-		a.setGameMode(on)
 	case "setDisguise":
 		setBool("GameRotate", arg == "rotate")
 	case "setSNI":

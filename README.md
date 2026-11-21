@@ -251,17 +251,17 @@ The `.xcodeproj` is generated, not tracked — `make project` writes it from
 
 ## What the proxy build does and does not protect
 
-The released macOS and Windows apps are not a system-wide VPN. They run
-[usque](https://github.com/Diniboy1123/usque) (Cloudflare WARP over MASQUE) and
-steer traffic to it one of two ways.
+The released macOS and Windows apps run
+[usque](https://github.com/Diniboy1123/usque) (Cloudflare WARP over MASQUE, or
+WireGuard where it is registered) in one mode only, gaming mode: a TUN device
+and a split default route, which needs admin rights. It carries IPv4 internet
+traffic from every app, UDP included.
 
-| | Proxy mode (default) | Gaming mode |
-|---|---|---|
-| How | System proxy pointed at a loopback listener (SOCKS on macOS, HTTP on Windows) | A TUN device and a split default route; needs admin rights |
-| Carried | TCP from apps that honour the system proxy | IPv4 internet traffic from every app, UDP included |
-| Not carried | Apps that ignore the proxy, all UDP (games, QUIC, WebRTC media), ICMP | Private ranges `10/8` and `192.168/16`, multicast, the tunnel endpoints, hosts in `direct-hosts` that answer directly (by default `mc.hypixel.net`), and IPv6 on a network that has it |
-| DNS | Resolved by whatever each app does: through the proxy for apps that pass hostnames to it, through the system resolver otherwise | System resolver pinned to `1.1.1.1` (macOS); set on the tunnel adapter only (Windows) |
-| If the tunnel drops | Proxied apps get a refused connection; everything else was never in it | macOS holds traffic in a blackhole until usque is back; Windows has no such hold, so when usque exits its adapter and routes go with it and traffic uses the physical link |
+| | Gaming mode (the only mode) |
+|---|---|
+| Not carried | Private ranges `10/8` and `192.168/16`, multicast, the tunnel endpoints, hosts in `direct-hosts` that answer directly (by default `mc.hypixel.net`), and IPv6 on a network that has it |
+| DNS | System resolver pinned to `1.1.1.1` (macOS); set on the tunnel adapter only (Windows) |
+| If the tunnel drops | macOS holds traffic in a blackhole until usque is back; Windows has no such hold, so when usque exits its adapter and routes go with it and traffic uses the physical link |
 
 Who can still see what:
 
@@ -270,10 +270,10 @@ Who can still see what:
 - **The local network and ISP** see that this device talks to a Cloudflare
   endpoint, and everything in the "Not carried" row in full.
 - **Websites** see a Cloudflare address in the same country as you. WARP does
-  not let you pick an exit country and is not built to hide your location; a
-  browser's WebRTC can still reveal your real address in proxy mode.
-- The proxy listener is bound to loopback without a password, so any program
-  running on the machine can use it.
+  not let you pick an exit country and is not built to hide your location, and
+  on a network with IPv6 your real IPv6 address is not carried by the tunnel.
+- The optional "Advanced proxy" listener on macOS is bound to loopback without
+  a password, so any program running on the machine can use it.
 
 ## What this does not collect
 
