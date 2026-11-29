@@ -641,3 +641,299 @@ index 0000000..a3d8de2
 -- 
 2.54.0 (Apple Git-157)
 
+From 4aa800cd6f1223c51527c1e7bdb57678902f67ee Mon Sep 17 00:00:00 2001
+From: Udhayveer Singh <udhayveersingh@Udhayveer.local>
+Date: Sun, 29 Nov 2026 20:22:05 +0530
+Subject: [PATCH] wgtun: send a handshake when a new socket brings nothing back
+
+After a flow dies WARP often ignores the old session's data on the new
+socket, and the tunnel then waited for WireGuard's own handshake 15s after
+the silence began. WgWatch.Rekey asks for one 1s after a move that brought
+nothing back. Off by default: the iOS watcher loop does not set it.
+---
+ api/wgbind.go       |  31 ++++++++++--
+ api/wgbind_test.go  |  36 ++++++++++++++
+ cmd/wgtun.go        |  16 +++++-
+ cmd/wgwatch_test.go | 115 ++++++++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 192 insertions(+), 6 deletions(-)
+ create mode 100644 cmd/wgwatch_test.go
+
+diff --git a/api/wgbind.go b/api/wgbind.go
+index 948be96..00b0386 100644
+--- a/api/wgbind.go
++++ b/api/wgbind.go
+@@ -104,6 +104,7 @@ const (
+ 	WgKeep       WgAction = iota
+ 	WgNewSocket           // move the session to a new socket: a new flow, no new handshake
+ 	WgNewSession          // a new handshake, on a new socket
++	WgHandshake           // a new handshake beside the session in use; only with WgWatch.Rekey
+ )
+ 
+ // WgReadings is how many readings a second WgWatch.Step expects.
+@@ -136,6 +137,9 @@ const (
+ 	wgSessionDead = 180 * time.Second
+ 	wgNoSession   = 10 * time.Second // retry interval while no handshake completes at all
+ 	wgActPause    = 5 * time.Second
++	// How long a socket move gets to bring something back before Rekey asks
++	// for a handshake. A move that works is answered in about 0.3s.
++	wgRekey = WgReadings
+ )
+ 
+ // WgWatch decides, from WgReadings readings a second, whether the tunnel's
+@@ -145,10 +149,18 @@ const (
+ type WgWatch struct {
+ 	// Quiet is how long nothing had come back when Step last asked for a new socket.
+ 	Quiet time.Duration
+-
+-	window [wgQuietLight + 1]WgCounters
+-	n      int
+-	last   time.Time
++	// Rekey asks for WgHandshake when a new socket brought nothing back. WARP
++	// then often ignores the old session's data until the next handshake, and
++	// WireGuard sends that only 15s after the silence began (measured
++	// 2026-11-29: 90 of 93 outages restored after 13-15s ended on a new
++	// handshake). The caller must send it.
++	Rekey bool
++
++	rekeyIn  int // readings until WgHandshake is due, 0 for none
++	rxAtMove uint64
++	window   [wgQuietLight + 1]WgCounters
++	n        int
++	last     time.Time
+ }
+ 
+ // ago is the reading k steps before the newest.
+@@ -183,6 +195,13 @@ func (w *WgWatch) Step(now WgCounters, wall time.Time) WgAction {
+ 	}
+ 	w.window[w.n%len(w.window)] = now
+ 	w.n++
++	if w.rekeyIn > 0 {
++		if now.Rx != w.rxAtMove {
++			w.rekeyIn = 0
++		} else if w.rekeyIn--; w.rekeyIn == 0 {
++			return WgHandshake
++		}
++	}
+ 	if wall.Sub(w.last) < wgActPause {
+ 		return WgKeep
+ 	}
+@@ -200,6 +219,10 @@ func (w *WgWatch) Step(now WgCounters, wall time.Time) WgAction {
+ 	}
+ 	if act != WgKeep {
+ 		w.last = wall
++		w.rekeyIn = 0
++		if act == WgNewSocket && w.Rekey {
++			w.rekeyIn, w.rxAtMove = wgRekey, now.Rx
++		}
+ 	}
+ 	return act
+ }
+diff --git a/api/wgbind_test.go b/api/wgbind_test.go
+index 74b7b0e..aacb68d 100644
+--- a/api/wgbind_test.go
++++ b/api/wgbind_test.go
+@@ -2,6 +2,7 @@ package api
+ 
+ import (
+ 	"bytes"
++	"slices"
+ 	"testing"
+ 	"time"
+ 
+@@ -247,3 +248,38 @@ func TestWgWatchStartsANewSessionAfterSleepAndWhileNoneCompletes(t *testing.T) {
+ 		t.Fatalf("after the handshake: action %d", a)
+ 	}
+ }
++
++func TestWgWatchAsksForAHandshakeWhenANewSocketBringsNothingBack(t *testing.T) {
++	for _, tc := range []struct {
++		name          string
++		rekey, answer bool
++		want          []WgAction
++	}{
++		{"dead after the move", true, false, []WgAction{WgNewSocket, WgHandshake}},
++		{"move worked", true, true, []WgAction{WgNewSocket}},
++		{"not asked for", false, false, []WgAction{WgNewSocket}},
++	} {
++		w, at := &WgWatch{Rekey: tc.rekey}, time.Unix(1_000_000, 0)
++		c := WgCounters{Handshake: at.Unix()}
++		var got []WgAction
++		moved := -1
++		// 8s: past the first move and its handshake, short of a second move.
++		for i := 0; i < 8*WgReadings; i++ {
++			c.Tx += 200
++			if tc.answer && moved >= 0 {
++				c.Rx += 100
++			}
++			if a := feed(w, &at, c); a != WgKeep {
++				got = append(got, a)
++				if a == WgNewSocket {
++					moved = i
++				} else if i-moved != WgReadings {
++					t.Fatalf("%s: handshake %d readings after the move", tc.name, i-moved)
++				}
++			}
++		}
++		if !slices.Equal(got, tc.want) {
++			t.Fatalf("%s: actions %v, want %v", tc.name, got, tc.want)
++		}
++	}
++}
+diff --git a/cmd/wgtun.go b/cmd/wgtun.go
+index a153524..0b424b4 100644
+--- a/cmd/wgtun.go
++++ b/cmd/wgtun.go
+@@ -131,7 +131,13 @@ const wgExitNoTunnel = 3
+ // tunnel held until gaming mode is restarted (which then falls back to MASQUE).
+ // Hand over under the kill switch if that is ever seen.
+ func wgWatch(wg *device.Device, peerConf string) {
+-	var w api.WgWatch
++	w := api.WgWatch{Rekey: true}
++	var peerKey device.NoisePublicKey
++	_, rest, _ := strings.Cut(peerConf, "public_key=")
++	key, _, _ := strings.Cut(rest, "\n")
++	if err := peerKey.FromHex(key); err != nil {
++		log.Printf("No peer key, a dead path will wait for WireGuard's own handshake: %v", err)
++	}
+ 	pending := api.WgKeep
+ 	// One line when the path dies and one when it is back, however long that
+ 	// takes: the supervising script rechecks its routes on every line.
+@@ -144,7 +150,13 @@ func wgWatch(wg *device.Device, peerConf string) {
+ 			log.Printf("WireGuard path restored after %.1fs", time.Since(downAt).Seconds())
+ 			downAt = time.Time{}
+ 		}
+-		if act := w.Step(now, time.Now()); act != api.WgKeep {
++		if act := w.Step(now, time.Now()); act == api.WgHandshake {
++			if peer := wg.LookupPeer(peerKey); peer != nil {
++				log.Println("Still no reply on the new socket; sending a new handshake")
++				// wireguard-go logs and retries a failed one itself.
++				_ = peer.SendHandshakeInitiation(false)
++			}
++		} else if act != api.WgKeep {
+ 			pending = act
+ 			if downAt.IsZero() {
+ 				downAt, rxAtDown = time.Now(), now.Rx
+diff --git a/cmd/wgwatch_test.go b/cmd/wgwatch_test.go
+new file mode 100644
+index 0000000..29e9ae4
+--- /dev/null
++++ b/cmd/wgwatch_test.go
+@@ -0,0 +1,115 @@
++//go:build darwin || windows
++
++package cmd
++
++import (
++	"crypto/ecdh"
++	"crypto/rand"
++	"encoding/hex"
++	"fmt"
++	"net/netip"
++	"strings"
++	"testing"
++	"time"
++
++	"golang.zx2c4.com/wireguard/conn"
++	"golang.zx2c4.com/wireguard/device"
++	"golang.zx2c4.com/wireguard/tun/tuntest"
++)
++
++// A server that no longer answers the session in use, only a new handshake:
++// the watcher must get traffic through long before wireguard-go's own 15s.
++func TestWgWatchRecoversFromASessionThePeerNoLongerAnswers(t *testing.T) {
++	keys := func() (priv, pub string) {
++		k, err := ecdh.X25519().GenerateKey(rand.Reader)
++		if err != nil {
++			t.Fatal(err)
++		}
++		return hex.EncodeToString(k.Bytes()), hex.EncodeToString(k.PublicKey().Bytes())
++	}
++	cPriv, cPub := keys()
++	sPriv, sPub := keys()
++	client, server := netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2")
++	start := func(conf string) (*tuntest.ChannelTUN, *device.Device) {
++		tun := tuntest.NewChannelTUN()
++		dev := device.NewDevice(tun.TUN(), conn.NewDefaultBind(), device.NewLogger(device.LogLevelSilent, ""))
++		t.Cleanup(dev.Close)
++		if err := dev.IpcSet(conf); err != nil {
++			t.Fatal(err)
++		}
++		if err := dev.Up(); err != nil {
++			t.Fatal(err)
++		}
++		return tun, dev
++	}
++	serverPeer := fmt.Sprintf("public_key=%s\nallowed_ip=%s/32\n", cPub, client)
++	sTun, sDev := start("private_key=" + sPriv + "\nlisten_port=0\n" + serverPeer)
++	status, err := sDev.IpcGet()
++	if err != nil {
++		t.Fatal(err)
++	}
++	_, rest, _ := strings.Cut(status, "listen_port=")
++	port, _, _ := strings.Cut(rest, "\n")
++	clientPeer := fmt.Sprintf("public_key=%s\nendpoint=127.0.0.1:%s\nallowed_ip=%s/32\n", sPub, port, server)
++	cTun, cDev := start("private_key=" + cPriv + "\n" + clientPeer)
++
++	got := make(chan struct{}, 1)
++	done := make(chan struct{})
++	t.Cleanup(func() { close(done) })
++	go func() { // the server echoes; the client's replies are drained
++		for {
++			select {
++			case <-done:
++				return
++			case <-sTun.Inbound:
++				select {
++				case sTun.Outbound <- tuntest.Ping(client, server):
++				case <-done:
++					return
++				}
++			case <-cTun.Inbound:
++				select {
++				case got <- struct{}{}:
++				default:
++				}
++			}
++		}
++	}()
++	go func() {
++		for {
++			select {
++			case <-done:
++				return
++			case <-time.After(100 * time.Millisecond):
++			}
++			select {
++			case cTun.Outbound <- tuntest.Ping(server, client):
++			case <-done:
++				return
++			}
++		}
++	}()
++	go wgWatch(cDev, clientPeer)
++
++	select {
++	case <-got:
++	case <-time.After(5 * time.Second):
++		t.Fatal("no echo before the fault")
++	}
++	time.Sleep(6 * time.Second) // past the watcher's first pause
++	if err := sDev.IpcSet("replace_peers=true\n" + serverPeer); err != nil {
++		t.Fatal(err)
++	}
++	time.Sleep(300 * time.Millisecond)
++	select {
++	case <-got:
++	default:
++	}
++	lost := time.Now()
++	select {
++	case <-got:
++		t.Logf("traffic back %.1fs after the fault", time.Since(lost).Seconds()+0.3)
++	case <-time.After(8 * time.Second):
++		t.Fatal("no echo 8s after the peer dropped the session")
++	}
++}
+-- 
+2.54.0 (Apple Git-157)
+
