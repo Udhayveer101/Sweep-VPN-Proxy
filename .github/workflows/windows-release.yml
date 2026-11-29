@@ -1,8 +1,8 @@
 name: Windows release
 
 # Builds the Windows tray app, tests it on a real Windows machine (unit tests,
-# the live WARP tunnel, and the built .exe routing the system proxy through
-# WARP, surviving a crash, and restoring the proxy), then publishes it.
+# the live WARP tunnel, and the built .exe routing the whole PC through
+# WARP, surviving a kill, and updating itself), then publishes it.
 on:
   push:
     tags: ["windows-v*"]
@@ -56,65 +56,6 @@ jobs:
             go test -race -count=1 -v . 2>&1 | grep -v "usque: " 
           test "${PIPESTATUS[0]}" = 0
 
-      - name: End-to-end with the built app
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $exe = (Resolve-Path "Windows/dist/SweepVPN-$env:VERSION-windows-x64.exe").Path
-          $inet = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
-          Set-ItemProperty $inet ProxyEnable 0
-          Set-ItemProperty $inet ProxyServer "original.example:3128"
-          New-Item -Force "HKCU:\Software\SweepVPN" | Out-Null
-          Set-ItemProperty "HKCU:\Software\SweepVPN" Enabled 1 -Type DWord
-
-          function Wait-Proxy {
-            for ($i = 0; $i -lt 90; $i++) {
-              $p = Get-ItemProperty $inet
-              if ($p.ProxyEnable -eq 1 -and $p.ProxyServer -eq "127.0.0.1:1080") { return }
-              Start-Sleep 1
-            }
-            Get-Content "$env:LOCALAPPDATA\SweepVPN\sweep.log" -ErrorAction SilentlyContinue
-            throw "app never pointed the system proxy at WARP"
-          }
-          function Assert-Warp {
-            for ($i = 0; $i -lt 5; $i++) {
-              try {
-                # HttpClient follows the Windows (WinINet) proxy by default.
-                $body = (New-Object System.Net.Http.HttpClient).GetStringAsync("https://www.cloudflare.com/cdn-cgi/trace").Result
-                if ($body -match "warp=on") { Write-Host "system proxy -> WARP OK"; return }
-                Write-Host $body
-              } catch { Write-Host $_ }
-              Start-Sleep 3
-            }
-            throw "traffic through the system proxy is not on WARP"
-          }
-
-          $app = Start-Process $exe -PassThru
-          Wait-Proxy
-          Assert-Warp
-          if (-not (Get-Process | Where-Object { $_.Name -like "usque-*" })) { throw "usque not running" }
-
-          # Crash: Task Manager-style kill. usque must die with it (job object).
-          Stop-Process -Id $app.Id -Force
-          Start-Sleep 3
-          if (Get-Process | Where-Object { $_.Name -like "usque-*" }) { throw "usque outlived the app" }
-          $runOnce = Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce" -ErrorAction SilentlyContinue
-          if (-not $runOnce.SweepVPNRestoreProxy) { throw "no sign-in restore armed" }
-
-          # What Windows runs at the next sign-in.
-          Start-Process $exe -ArgumentList "-restore-proxy" -Wait
-          $p = Get-ItemProperty $inet
-          if ($p.ProxyEnable -ne 0 -or $p.ProxyServer -ne "original.example:3128") { throw "proxy not restored: $($p.ProxyEnable) $($p.ProxyServer)" }
-          Write-Host "restore after crash OK"
-
-          # Relaunch: comes back routed.
-          $app = Start-Process $exe -PassThru
-          Wait-Proxy
-          Assert-Warp
-          Stop-Process -Id $app.Id -Force
-          Start-Process $exe -ArgumentList "-restore-proxy" -Wait
-          Get-Content "$env:LOCALAPPDATA\SweepVPN\sweep.log" | Where-Object { $_ -notmatch "usque: " }
-
       # Gaming mode, for real: the whole runner routed through a wintun device,
       # over WireGuard, then over MASQUE when WireGuard cannot get through.
       # Azure's own control addresses stay on the physical link, or the runner
@@ -126,7 +67,8 @@ jobs:
           $exe = (Resolve-Path "Windows/dist/SweepVPN-$env:VERSION-windows-x64.exe").Path
           $log = "$env:LOCALAPPDATA\SweepVPN\sweep.log"
           $wg = "$env:APPDATA\SweepVPN\warp\wg-warp.json"
-          Set-ItemProperty "HKCU:\Software\SweepVPN" Enabled 0 -Type DWord
+          New-Item -Force "HKCU:\Software\SweepVPN" | Out-Null
+          if (-not (Test-Path $log)) { New-Item -Force $log | Out-Null }
           Remove-Item $wg -ErrorAction SilentlyContinue
 
           $gw = (Get-NetRoute -DestinationPrefix "0.0.0.0/0" | Sort-Object RouteMetric | Select-Object -First 1).NextHop
@@ -203,8 +145,7 @@ jobs:
           }
 
       # The updater, for real: an "installed" older build whose feed is this
-      # machine updates itself to a newer build, keeps its settings and comes
-      # back routed; then it is offered a build that never starts and must put
+      # machine updates itself to a newer build and keeps its settings; then it is offered a build that never starts and must put
       # itself back. Both builds are this commit's code under other versions.
       - name: End-to-end update and rollback
         shell: pwsh
@@ -214,7 +155,6 @@ jobs:
           $feed = (New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\feed").FullName
           $exe = "$work\SweepVPN.exe"
           $key = "HKCU:\Software\SweepVPN"
-          $inet = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings"
           $log = "$env:LOCALAPPDATA\SweepVPN\sweep.log"
 
           Push-Location Windows
@@ -274,9 +214,8 @@ jobs:
             if (-not (Select-String -Path $log -Pattern "updated from 0.0.1" -Quiet)) { throw "new version never confirmed" }
             $k = Get-ItemProperty $key
             if ($k.GameRotate -ne 1 -or $k.Enabled -ne 1) { throw "settings were not preserved" }
-            Wait-Until "the new version to route this PC again" { $p = Get-ItemProperty $inet; $p.ProxyEnable -eq 1 -and $p.ProxyServer -eq "127.0.0.1:1080" } 90
             Wait-Until "the replaced build to be deleted" { -not (Test-Path "$exe.old") } 30
-            Write-Host "update 0.0.1 -> 99.0.0 OK: replaced, relaunched, confirmed, settings kept, routed"
+            Write-Host "update 0.0.1 -> 99.0.0 OK: replaced, relaunched, confirmed, settings kept"
             Stop-Sweep
 
             # --- rollback: 99.0.1 passes its checks and never starts ---
