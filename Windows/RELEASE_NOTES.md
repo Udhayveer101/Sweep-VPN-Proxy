@@ -2,6 +2,11 @@ Sweep VPN for Windows 10/11 (64-bit). One file, no installer, no account.
 
 **Install:** download `SweepVPN-…-windows-x64.exe` and run it. Windows SmartScreen will say it "protected your PC" because the app is not code-signed: click **More info → Run anyway**.
 
+**New in 2.7**
+- **Gaming mode puts its routes back** when a network change drops them.
+- **A silent tunnel recovers sooner:** when moving to a new socket brings nothing back, a new handshake is sent after 1 s instead of waiting for WireGuard's own timer.
+- **More logging** for anything that ends a session on its own (`sweep.log`, `crash.log`). If Sweep disconnects by itself, send those files; the cause of that report is not known yet.
+
 **New in 2.6**
 - **Gaming mode is the only mode.** Connect always routes the whole PC (games and their UDP included) through WARP; the proxy mode and the Gaming switch are gone. A Windows proxy left on by an older version is still put back at launch.
 - **The Mac app's look.** The window is now the same Midnight design as Sweep on the Mac: a black canvas, one round power button whose ring shows the connection (grey off, a turning blue arc while connecting, green when connected), and a **Gaming** switch under it that picks what the button turns on: the proxy mode, or gaming mode for the whole PC. The window is dark whatever the Windows theme is, like the Mac app.
