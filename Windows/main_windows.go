@@ -187,9 +187,18 @@ func newApp() (*app, error) {
 		return nil, fmt.Errorf("could not unpack wintun: %w", err)
 	}
 	a.warp = &Warp{Exe: a.usque, Config: a.config, SNI: a.sni(), Port: proxyPort, Log: a.log, OnState: a.onWarpState}
+	if err := logCrashes(filepath.Join(a.dataDir, "crash.log"), version); err != nil {
+		a.logf("no crash log: %v", err)
+	}
+	if markRunning(a.runningMarker()) {
+		a.logf("the last run did not exit cleanly (crashed, killed, or the PC went down); see crash.log")
+	}
 	a.logf("sweep %s started", version)
 	return a, nil
 }
+
+// runningMarker exists while the app runs; only onExit removes it.
+func (a *app) runningMarker() string { return filepath.Join(a.dataDir, "running") }
 
 func (a *app) logf(format string, args ...any) {
 	fmt.Fprintf(a.log, time.Now().Format("2006-01-02 15:04:05 ")+format+"\n", args...)
@@ -297,6 +306,7 @@ func (a *app) onReady() {
 			case <-mLog.ClickedCh:
 				open(a.log.path)
 			case <-mQuit.ClickedCh:
+				a.logf("quit: chosen in the tray menu")
 				systray.Quit()
 				return
 			}
@@ -325,6 +335,9 @@ var exitOnce sync.Once
 // the updater calls it before the swap and systray calls it again on Quit.
 func (a *app) onExit() {
 	exitOnce.Do(func() {
+		// With no "quit:" or "update:" line above this one, Windows asked the
+		// app to close (sign-out or shutdown).
+		a.logf("sweep exiting: stopping the session and removing its routes")
 		a.mu.Lock()
 		a.enabled = false // no late Running re-arms the proxy
 		if a.proxyOn {
@@ -338,8 +351,11 @@ func (a *app) onExit() {
 		// Routes outlive the process unless we take them down, which would
 		// leave the PC pointed at a tunnel that no longer exists.
 		a.routesMu.Lock()
-		_ = a.routes.Remove()
+		if err := a.routes.Remove(); err != nil {
+			a.logf("exit: could not remove the routes: %v", err)
+		}
 		a.routesMu.Unlock()
+		_ = os.Remove(a.runningMarker())
 	})
 }
 
@@ -378,6 +394,7 @@ func (a *app) setGameMode(on bool) {
 			a.alert("Gaming mode needs administrator rights: " + err.Error())
 			return
 		}
+		a.logf("quit: handing over to an administrator copy for gaming mode")
 		systray.Quit() // the elevated instance takes over
 		return
 	}
@@ -412,6 +429,7 @@ func (a *app) stopGame() {
 	if !was {
 		return
 	}
+	a.logf("gaming mode off: disconnect requested")
 	a.warp.Stop()
 	a.warp.SetMode(false, "0", a.sni(), "")
 	a.routesMu.Lock()
@@ -565,6 +583,7 @@ func (a *app) onWarpState(s State, msg string) {
 			still := a.enabled || a.gameOn
 			a.mu.Unlock()
 			if still && a.warp.State() == Failed && a.registered() {
+				a.logf("retrying WARP after a failure")
 				a.warp.Start()
 			}
 		})

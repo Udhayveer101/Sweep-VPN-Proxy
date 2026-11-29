@@ -48,6 +48,7 @@ type Warp struct {
 	lastError   string
 	recovery    *time.Timer // armed by a session fault, disarmed by a reconnect
 	recoveryGen uint64      // which arming a firing timer belongs to
+	restarting  bool        // an expired deadline is waiting out its backoff
 	streak      int         // consecutive wedge restarts, for the backoff
 	wgDown      bool        // WireGuard failed this session: MASQUE until the mode is set again
 	streakAt    time.Time
@@ -201,6 +202,9 @@ func (w *Warp) setState(s State, msg string) {
 		return
 	}
 	w.state = s
+	if s == Failed {
+		w.logf("warp failed: %s", msg)
+	}
 	cb := w.OnState
 	if cb == nil {
 		return
@@ -273,6 +277,7 @@ func kill(c *exec.Cmd, done chan struct{}) {
 
 // launch must be called with mu held.
 func (w *Warp) launch() {
+	w.restarting = false
 	if _, err := os.Stat(w.Config); err != nil {
 		w.setState(Failed, "WARP is not set up yet. Choose \"Set up WARP…\" first.")
 		return
@@ -410,7 +415,7 @@ func (w *Warp) ingest(c *exec.Cmd, line string) {
 // server" line disarms it, and only an expired deadline restarts usque.
 // Returns true if this call armed the deadline.
 func (w *Warp) noteFailure(line string, now time.Time) bool {
-	if w.cmd == nil || w.recovery != nil || now.Sub(w.lastRestart) < restartFloor {
+	if w.cmd == nil || w.recovery != nil || w.restarting || now.Sub(w.lastRestart) < restartFloor {
 		return false
 	}
 	c, grace := w.cmd, recoveryGrace
@@ -425,6 +430,11 @@ func (w *Warp) noteRecovered() {
 	if w.recovery != nil {
 		w.recovery.Stop()
 		w.recovery = nil
+		w.logf("warp reconnected by itself; no restart")
+	}
+	if w.restarting {
+		// As WarpController: a restart already scheduled is not called off.
+		w.logf("warp reconnected during the restart wait; restarting anyway")
 	}
 	w.streak = 0
 }
@@ -436,6 +446,7 @@ func (w *Warp) recoveryExpired(gen uint64, c *exec.Cmd, line string, grace time.
 		return // disarmed, replaced, or stopped since it was armed
 	}
 	w.recovery = nil
+	w.restarting = true // until the next launch
 	now := time.Now()
 	w.lastRestart = now
 	if now.Sub(w.streakAt) > 10*time.Minute {
