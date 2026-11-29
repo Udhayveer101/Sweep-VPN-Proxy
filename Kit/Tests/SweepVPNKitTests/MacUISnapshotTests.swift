@@ -144,6 +144,56 @@ final class MacUISnapshotTests: XCTestCase {
                                filterExtensionID: model.filterExtensionID).body
     }
 
+    /// Gaming mode is the only way to connect. The test host has no bundled
+    /// usque, so the start fails, and *which* mode failed says which one Connect
+    /// asked for: it must be gaming mode, never the proxy.
+    func testConnectAlwaysStartsGamingMode() {
+        let model = makeModel(state: .disconnected, servers: servers())
+        defer { model.setEverythingThroughWarp(false) }
+
+        model.toggleConnection()
+        XCTAssertTrue(model.gameState.isFailed, "Connect must start gaming mode")
+        XCTAssertFalse(model.options.warpEnabled, "Connect must not start the proxy's WARP")
+        XCTAssertFalse(model.options.localProxyEnabled, "Connect must not start the local proxy")
+        XCTAssertFalse(model.connectionActive, "a failed start leaves the button on Connect")
+
+        model.toggleConnection()   // a retry goes the same way
+        XCTAssertTrue(model.gameState.isFailed)
+        XCTAssertFalse(model.options.warpEnabled)
+    }
+
+    func testConnectedStatesDisconnect() {
+        let model = makeModel(state: .disconnected, servers: servers())
+        model.gameState = .running
+        XCTAssertTrue(model.connectionActive)
+        XCTAssertTrue(model.connectionEstablished)
+        model.gameState = .starting
+        XCTAssertTrue(model.connectionActive)
+        XCTAssertFalse(model.connectionEstablished)
+        model.gameState = .failed("no")
+        XCTAssertFalse(model.connectionActive)
+    }
+
+    func testProxyHomePanelRendersEachState() throws {
+        let model = makeModel(state: .disconnected, servers: servers())
+        model.warpRegistered = true
+        func shot(_ name: String) throws -> NSImage {
+            try render(ProxyHomePanel(model: model).padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.black).environment(\.colorScheme, .dark),
+                       size: CGSize(width: 460, height: 420), name: name)
+        }
+        let idle = try shot("proxy-home-idle")
+        model.gameState = .starting
+        _ = try shot("proxy-home-starting")
+        model.gameState = .running
+        let gaming = try shot("proxy-home-gaming")
+        model.gameState = .failed("The WARP tunnel would not start. Check Settings ▸ WARP setup.")
+        _ = try shot("proxy-home-failed")
+        XCTAssertNotEqual(try pixels(of: idle), try pixels(of: gaming),
+                          "the panel does not follow the connection state")
+    }
+
     func testOnboardingRenders() throws {
         let model = makeModel(state: .disconnected, servers: servers())
         try render(OnboardingView(model: model), size: CGSize(width: 460, height: 640), name: "onboarding")

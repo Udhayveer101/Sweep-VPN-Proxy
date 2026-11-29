@@ -20,6 +20,12 @@ import (
 //go:embed usque.exe
 var usqueBinary []byte
 
+// wintun.dll (fetched by build.sh) must sit beside usque.exe: gaming mode's
+// TUN device cannot be created without it.
+//
+//go:embed wintun.dll
+var wintunDLL []byte
+
 var version = "dev"
 
 const proxyPort = 1080
@@ -56,19 +62,27 @@ type app struct {
 	setupBusy             bool
 	setupError            string
 
-	update      *Update
-	updateState string // idle | checking | uptodate | downloading | failed
-	updateError string
-	installing  bool
+	update       *Update
+	updateState  string // idle | checking | uptodate | downloading | installing | failed
+	updateError  string
+	updateNotice string // what the last update did, until dismissed
+	installing   bool
 
-	mStatus, mRoute, mGame, mSetup, mStartup, mUpdate *systray.MenuItem
+	mStatus, mGame, mSetup, mStartup, mUpdate *systray.MenuItem
 }
 
 func main() {
 	restore := flag.Bool("restore-proxy", false, "put back the proxy settings Sweep changed, then exit")
 	game := flag.Bool("game", false, "start with gaming mode on (set by the elevated relaunch)")
 	background := flag.Bool("background", false, "start in the tray without opening the window (Start with Windows)")
+	showVersion := flag.Bool("version", false, "print the version and exit")
+	flag.StringVar(&updatedFrom, "updated-from", "", "set by the updater: the version this one replaced")
+	flag.BoolVar(&updateNow, "update", false, "install a newer version, if there is one, without asking")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 	startInGameMode = *game
 	enableDPIAwareness()
 
@@ -91,7 +105,7 @@ func main() {
 		h, err := windows.CreateMutex(nil, false, name)
 		switch {
 		case err == nil:
-			owned = true
+			owned, instance = true, h
 		case h != 0:
 			windows.CloseHandle(h)
 		}
@@ -120,6 +134,22 @@ func main() {
 	openAtStart = !*background || startInGameMode
 	systray.Run(a.onReady, a.onExit)
 }
+
+// instance is the single-instance mutex. The updater gives it up early so the
+// new version can start while this one waits to see that it did.
+var instance windows.Handle
+
+func releaseInstance() {
+	if instance != 0 {
+		windows.CloseHandle(instance)
+		instance = 0
+	}
+}
+
+var (
+	updatedFrom string // -updated-from
+	updateNow   bool   // -update
+)
 
 // openAtStart: a normal launch opens the window like the Mac app; Start with
 // Windows starts quietly in the tray.
@@ -150,15 +180,25 @@ func newApp() (*app, error) {
 
 	sum := sha256.Sum256(usqueBinary)
 	a.usque = filepath.Join(a.dataDir, "usque-"+hex.EncodeToString(sum[:4])+".exe")
-	if fi, err := os.Stat(a.usque); err != nil || fi.Size() != int64(len(usqueBinary)) {
-		if err := os.WriteFile(a.usque, usqueBinary, 0o700); err != nil {
-			return nil, fmt.Errorf("could not unpack WARP: %w", err)
-		}
+	if err := unpack(a.usque, usqueBinary, 0o700); err != nil {
+		return nil, fmt.Errorf("could not unpack WARP: %w", err)
+	}
+	if err := unpack(filepath.Join(a.dataDir, "wintun.dll"), wintunDLL, 0o600); err != nil {
+		return nil, fmt.Errorf("could not unpack wintun: %w", err)
 	}
 	a.warp = &Warp{Exe: a.usque, Config: a.config, SNI: a.sni(), Port: proxyPort, Log: a.log, OnState: a.onWarpState}
+	if err := logCrashes(filepath.Join(a.dataDir, "crash.log"), version); err != nil {
+		a.logf("no crash log: %v", err)
+	}
+	if markRunning(a.runningMarker()) {
+		a.logf("the last run did not exit cleanly (crashed, killed, or the PC went down); see crash.log")
+	}
 	a.logf("sweep %s started", version)
 	return a, nil
 }
+
+// runningMarker exists while the app runs; only onExit removes it.
+func (a *app) runningMarker() string { return filepath.Join(a.dataDir, "running") }
 
 func (a *app) logf(format string, args ...any) {
 	fmt.Fprintf(a.log, time.Now().Format("2006-01-02 15:04:05 ")+format+"\n", args...)
@@ -203,11 +243,8 @@ func (a *app) onReady() {
 	a.mStatus = systray.AddMenuItem("Off", "")
 	a.mStatus.Disable()
 	systray.AddSeparator()
-	a.mRoute = systray.AddMenuItemCheckbox("Route this PC through WARP", "Send all traffic that uses the Windows proxy through Cloudflare WARP", false)
-	a.mGame = systray.AddMenuItemCheckbox("Gaming mode", "Send everything, games and their UDP included, through WARP. Needs administrator rights.", false)
+	a.mGame = systray.AddMenuItem("Connect", "Send everything, games and their UDP included, through WARP. Needs administrator rights.")
 	a.mSetup = systray.AddMenuItem("Set up WARP…", "Register this PC with Cloudflare WARP (free, no account)")
-	info := systray.AddMenuItem(fmt.Sprintf("Proxy for single apps: 127.0.0.1:%d (HTTP)", proxyPort), "")
-	info.Disable()
 	systray.AddSeparator()
 	a.mStartup = systray.AddMenuItemCheckbox("Start with Windows", "", startsWithWindows())
 	a.mUpdate = systray.AddMenuItem("Update available…", "Download and install a newer version of Sweep VPN")
@@ -221,8 +258,6 @@ func (a *app) onReady() {
 
 	if startInGameMode && a.registered() {
 		go a.setGameMode(true)
-	} else if getBool("Enabled") && a.registered() {
-		go a.setEnabled(true)
 	}
 	if openAtStart {
 		if !a.registered() {
@@ -231,6 +266,20 @@ func (a *app) onReady() {
 		go a.ui.show() // off the tray's thread: WebView2 takes a moment
 	}
 	go a.watchShowRequests()
+	go a.watchGameRoutes()
+
+	// Everything an update could have broken has run by now.
+	if updatedFrom != "" {
+		a.logf("updated from %s", updatedFrom)
+		confirmUpdate(updatedFrom)
+	}
+	if n := getString(noticeValue); n != "" {
+		setString(noticeValue, "")
+		a.mu.Lock()
+		a.updateNotice = n
+		a.mu.Unlock()
+		a.changed()
+	}
 
 	// Quiet unless there is something to offer; the ticker is for the PCs
 	// that stay signed in for weeks.
@@ -246,10 +295,8 @@ func (a *app) onReady() {
 			select {
 			case <-mOpen.ClickedCh:
 				a.ui.show()
-			case <-a.mRoute.ClickedCh:
-				go a.setEnabled(!a.mRoute.Checked())
 			case <-a.mGame.ClickedCh:
-				go a.setGameMode(!a.mGame.Checked())
+				go a.toggleGame()
 			case <-a.mUpdate.ClickedCh:
 				go a.installUpdate()
 			case <-a.mSetup.ClickedCh:
@@ -260,6 +307,7 @@ func (a *app) onReady() {
 			case <-mLog.ClickedCh:
 				open(a.log.path)
 			case <-mQuit.ClickedCh:
+				a.logf("quit: chosen in the tray menu")
 				systray.Quit()
 				return
 			}
@@ -288,6 +336,9 @@ var exitOnce sync.Once
 // the updater calls it before the swap and systray calls it again on Quit.
 func (a *app) onExit() {
 	exitOnce.Do(func() {
+		// With no "quit:" or "update:" line above this one, Windows asked the
+		// app to close (sign-out or shutdown).
+		a.logf("sweep exiting: stopping the session and removing its routes")
 		a.mu.Lock()
 		a.enabled = false // no late Running re-arms the proxy
 		if a.proxyOn {
@@ -301,8 +352,11 @@ func (a *app) onExit() {
 		// Routes outlive the process unless we take them down, which would
 		// leave the PC pointed at a tunnel that no longer exists.
 		a.routesMu.Lock()
-		_ = a.routes.Remove()
+		if err := a.routes.Remove(); err != nil {
+			a.logf("exit: could not remove the routes: %v", err)
+		}
 		a.routesMu.Unlock()
+		_ = os.Remove(a.runningMarker())
 	})
 }
 
@@ -341,6 +395,7 @@ func (a *app) setGameMode(on bool) {
 			a.alert("Gaming mode needs administrator rights: " + err.Error())
 			return
 		}
+		a.logf("quit: handing over to an administrator copy for gaming mode")
 		systray.Quit() // the elevated instance takes over
 		return
 	}
@@ -363,7 +418,7 @@ func (a *app) setGameMode(on bool) {
 	a.gameOn, a.gameGW, a.gameState, a.gameMsg = true, gateway, "starting", ""
 	a.mu.Unlock()
 	a.changed()
-	a.warp.SetMode(true, a.flowTTL(), a.sni())
+	a.warp.SetMode(true, a.flowTTL(), a.sni(), a.wireGuard(true))
 	a.warp.Start() // onWarpState applies the routes once the device is up
 }
 
@@ -375,8 +430,9 @@ func (a *app) stopGame() {
 	if !was {
 		return
 	}
+	a.logf("gaming mode off: disconnect requested")
 	a.warp.Stop()
-	a.warp.SetMode(false, "0", a.sni())
+	a.warp.SetMode(false, "0", a.sni(), "")
 	a.routesMu.Lock()
 	err := a.routes.Remove()
 	a.routesMu.Unlock()
@@ -385,9 +441,39 @@ func (a *app) stopGame() {
 	}
 }
 
+// watchGameRoutes puts gaming mode's routes back after the network drops them.
+// A running WireGuard session reports no state change when that happens.
+func (a *app) watchGameRoutes() {
+	for range time.Tick(5 * time.Second) {
+		a.mu.Lock()
+		on := a.gameOn
+		a.mu.Unlock()
+		if !on || a.warp.State() != Running {
+			continue
+		}
+		a.routesMu.Lock()
+		table, err := routeTable()
+		gw := repairGateway(table, a.gameEndpoints())
+		a.routesMu.Unlock()
+		if err == nil && gw != "" {
+			a.logf("game routes lost; restoring via %s", gw)
+			a.applyGameRoutes()
+		}
+	}
+}
+
+func (a *app) gameEndpoints() []string {
+	eps := []string{MasqueEndpoint(a.config)}
+	if wg := WireGuardEndpoint(a.wgIdentity()); wg != "" {
+		eps = append(eps, wg)
+	}
+	return eps
+}
+
 // applyGameRoutes points the PC at the tunnel. It runs on every Running, not
-// just the first: a respawned or restarted usque builds a new wintun adapter,
-// and Windows drops the routes that pointed at the old one.
+// just the first (a respawned or restarted usque builds a new wintun adapter,
+// and Windows drops the routes that pointed at the old one), and again whenever
+// watchGameRoutes finds them gone.
 func (a *app) applyGameRoutes() {
 	a.routesMu.Lock()
 	defer a.routesMu.Unlock()
@@ -399,8 +485,12 @@ func (a *app) applyGameRoutes() {
 	}
 	err := WaitForInterface(gameInterface, 30*time.Second)
 	if err == nil {
-		_ = a.routes.Remove()
-		err = a.routes.Apply(gameInterface, gw, MasqueEndpoint(a.config))
+		// The network may not be the one gaming mode was turned on in. The
+		// /1 halves do not hide the physical default from this.
+		if now, gwErr := DefaultGateway(); gwErr == nil {
+			gw = now
+		}
+		err = a.routes.Apply(gameInterface, gw, a.gameEndpoints()...)
 	}
 	a.mu.Lock()
 	still := a.gameOn
@@ -415,34 +505,61 @@ func (a *app) applyGameRoutes() {
 	}
 	if err != nil {
 		a.logf("game routes: %v", err)
+	} else if still {
+		a.logf("gaming mode routed through %s over %s", gameInterface, a.warp.Transport())
+		// A network that would not let the registration through directly
+		// will through the tunnel; it is then there for the next connect.
+		go a.wireGuard(true)
 	}
 	a.changed()
+}
+
+func (a *app) wgIdentity() string { return filepath.Join(filepath.Dir(a.config), "wg-warp.json") }
+
+var wgRegistering sync.Mutex
+
+// wireGuard returns gaming mode's WireGuard registration, making it first if
+// asked to and it is missing, or "" to stay on MASQUE. It is a second
+// anonymous device under the terms accepted at setup, as on iOS. HKCU
+// GameWireGuard=0 turns the transport off.
+func (a *app) wireGuard(register bool) string {
+	if !getBoolDefault("GameWireGuard", true) {
+		return ""
+	}
+	path := a.wgIdentity()
+	if WireGuardEndpoint(path) != "" {
+		return path
+	}
+	if !register {
+		return ""
+	}
+	wgRegistering.Lock()
+	defer wgRegistering.Unlock()
+	if WireGuardEndpoint(path) != "" {
+		return path
+	}
+	_ = os.Remove(path) // unreadable: wgregister leaves an existing file alone
+	if err := runOnce(a.usque, []string{"wgregister", "--identity", path}, "WireGuard registration"); err != nil {
+		a.logf("wireguard: %v; gaming mode uses MASQUE", err)
+		return ""
+	}
+	if WireGuardEndpoint(path) == "" {
+		a.logf("wireguard: registration saved no usable identity; gaming mode uses MASQUE")
+		return ""
+	}
+	a.logf("wireguard: registered this PC")
+	return path
 }
 
 // gameInterface is the wintun device name usque creates for nativetun.
 const gameInterface = "usque"
 
-func (a *app) setEnabled(on bool) {
-	if on && !a.registered() {
-		a.changed()
-		a.ui.show()
-		a.ui.openSheet("setup")
-		return
-	}
-	setBool("Enabled", on)
-	if !on {
-		a.stopProxy()
-		a.warp.Stop()
-		a.changed()
-		return
-	}
-	a.stopGame()
+// toggleGame is the one Connect/Disconnect, for the window and the tray.
+func (a *app) toggleGame() {
 	a.mu.Lock()
-	a.enabled, a.proxyError = true, ""
+	on := !a.gameOn
 	a.mu.Unlock()
-	a.changed()
-	a.warp.SetMode(false, "0", a.sni())
-	a.warp.Start()
+	a.setGameMode(on)
 }
 
 // stopProxy takes the Windows proxy down, leaving WARP to the caller.
@@ -497,6 +614,7 @@ func (a *app) onWarpState(s State, msg string) {
 			still := a.enabled || a.gameOn
 			a.mu.Unlock()
 			if still && a.warp.State() == Failed && a.registered() {
+				a.logf("retrying WARP after a failure")
 				a.warp.Start()
 			}
 		})
@@ -505,12 +623,13 @@ func (a *app) onWarpState(s State, msg string) {
 
 // statusLine is the one-line summary the tray and the window share.
 func (a *app) statusLine() (title string, r, g, b byte) {
+	transport := a.warp.Transport() // takes the supervisor's lock: before ours
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.gameOn {
 		switch a.gameState {
 		case "running":
-			return "Gaming mode on: the whole PC goes through WARP", 52, 199, 89
+			return "Gaming mode on: this PC's IPv4 traffic goes through WARP (" + transport + ")", 52, 199, 89
 		case "failed":
 			return "Problem: " + a.gameMsg, 255, 59, 48
 		}
@@ -522,7 +641,7 @@ func (a *app) statusLine() (title string, r, g, b byte) {
 	switch a.warpState {
 	case Running:
 		if a.proxyOn {
-			return "Connected — this PC goes through WARP", 52, 199, 89
+			return "Connected — apps that use the Windows proxy go through WARP", 52, 199, 89
 		}
 		return fmt.Sprintf("WARP ready on 127.0.0.1:%d (SNI %s)", proxyPort, a.sni()), 52, 199, 89
 	case Starting:
@@ -541,10 +660,13 @@ func (a *app) changed() {
 	systray.SetTooltip(truncate("Sweep VPN — "+title, 120))
 	a.mStatus.SetTitle(truncate(title, 90))
 	a.mu.Lock()
-	enabled, game, update := a.enabled, a.gameOn, a.update
+	game, update := a.gameOn, a.update
 	a.mu.Unlock()
-	check(a.mRoute, enabled)
-	check(a.mGame, game)
+	if game {
+		a.mGame.SetTitle("Disconnect")
+	} else {
+		a.mGame.SetTitle("Connect")
+	}
 	if a.registered() {
 		a.mSetup.SetTitle("WARP is set up")
 		a.mSetup.Disable()
