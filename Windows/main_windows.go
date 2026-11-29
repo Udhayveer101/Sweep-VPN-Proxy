@@ -257,6 +257,7 @@ func (a *app) onReady() {
 		go a.ui.show() // off the tray's thread: WebView2 takes a moment
 	}
 	go a.watchShowRequests()
+	go a.watchGameRoutes()
 
 	// Everything an update could have broken has run by now.
 	if updatedFrom != "" {
@@ -422,9 +423,39 @@ func (a *app) stopGame() {
 	}
 }
 
+// watchGameRoutes puts gaming mode's routes back after the network drops them.
+// A running WireGuard session reports no state change when that happens.
+func (a *app) watchGameRoutes() {
+	for range time.Tick(5 * time.Second) {
+		a.mu.Lock()
+		on := a.gameOn
+		a.mu.Unlock()
+		if !on || a.warp.State() != Running {
+			continue
+		}
+		a.routesMu.Lock()
+		table, err := routeTable()
+		gw := repairGateway(table, a.gameEndpoints())
+		a.routesMu.Unlock()
+		if err == nil && gw != "" {
+			a.logf("game routes lost; restoring via %s", gw)
+			a.applyGameRoutes()
+		}
+	}
+}
+
+func (a *app) gameEndpoints() []string {
+	eps := []string{MasqueEndpoint(a.config)}
+	if wg := WireGuardEndpoint(a.wgIdentity()); wg != "" {
+		eps = append(eps, wg)
+	}
+	return eps
+}
+
 // applyGameRoutes points the PC at the tunnel. It runs on every Running, not
-// just the first: a respawned or restarted usque builds a new wintun adapter,
-// and Windows drops the routes that pointed at the old one.
+// just the first (a respawned or restarted usque builds a new wintun adapter,
+// and Windows drops the routes that pointed at the old one), and again whenever
+// watchGameRoutes finds them gone.
 func (a *app) applyGameRoutes() {
 	a.routesMu.Lock()
 	defer a.routesMu.Unlock()
@@ -436,12 +467,12 @@ func (a *app) applyGameRoutes() {
 	}
 	err := WaitForInterface(gameInterface, 30*time.Second)
 	if err == nil {
-		_ = a.routes.Remove()
-		eps := []string{MasqueEndpoint(a.config)}
-		if wg := WireGuardEndpoint(a.wgIdentity()); wg != "" {
-			eps = append(eps, wg)
+		// The network may not be the one gaming mode was turned on in. The
+		// /1 halves do not hide the physical default from this.
+		if now, gwErr := DefaultGateway(); gwErr == nil {
+			gw = now
 		}
-		err = a.routes.Apply(gameInterface, gw, eps...)
+		err = a.routes.Apply(gameInterface, gw, a.gameEndpoints()...)
 	}
 	a.mu.Lock()
 	still := a.gameOn

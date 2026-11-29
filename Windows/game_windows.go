@@ -114,31 +114,42 @@ func RelaunchElevated(extraArgs ...string) error {
 	return windows.ShellExecute(0, verb, file, params, nil, 1)
 }
 
-// DefaultGateway returns the current IPv4 default gateway and its interface
-// index, before any tunnel route exists.
+// DefaultGateway returns the current IPv4 default gateway.
 func DefaultGateway() (gateway string, err error) {
-	cmd := exec.Command("route", "print", "-4", "0.0.0.0")
+	table, err := routeTable()
+	if err != nil {
+		return "", err
+	}
+	if gateway = defaultGateway(table); gateway == "" {
+		return "", fmt.Errorf("no IPv4 default gateway")
+	}
+	return gateway, nil
+}
+
+func routeTable() (string, error) {
+	cmd := exec.Command("route", "print", "-4")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true} // no console flash from a GUI app
 	out, err := cmd.Output()
 	if err != nil {
 		return "", fmt.Errorf("route print: %w", err)
 	}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		// "0.0.0.0  0.0.0.0  192.168.1.1  192.168.1.20  25"
-		if len(f) >= 3 && f[0] == "0.0.0.0" && f[1] == "0.0.0.0" && f[2] != "On-link" {
-			return f[2], nil
-		}
-	}
-	return "", fmt.Errorf("no IPv4 default gateway")
+	return string(out), nil
 }
 
 // Apply points the default route at the tunnel.
+//
+// Safe to call again on routes already applied: a repair must not remove the
+// split default first, or traffic leaves outside the tunnel meanwhile.
 //
 // Two halves rather than replacing the default route: they win on
 // longest-prefix match, so the original default stays untouched and teardown
 // is a delete instead of a restore.
 func (g *GameRoutes) Apply(iface, gateway string, endpoints ...string) error {
+	if g.applied && g.gateway != gateway {
+		for _, lan := range privateRanges {
+			_ = run("route", "delete", lan[0], "mask", lan[1], g.gateway)
+		}
+	}
 	g.iface, g.gateway, g.endpoints = iface, gateway, endpoints
 
 	// The tunnel's own packets must keep using the physical link, or they
@@ -156,8 +167,11 @@ func (g *GameRoutes) Apply(iface, gateway string, endpoints ...string) error {
 	}
 
 	for _, half := range [][2]string{{"0.0.0.0", "128.0.0.0"}, {"128.0.0.0", "128.0.0.0"}} {
-		if err := run("netsh", "interface", "ipv4", "add", "route",
-			half[0]+"/1", iface, "store=active"); err != nil {
+		err := run("netsh", "interface", "ipv4", "add", "route", half[0]+"/1", iface, "store=active")
+		if err != nil { // already there
+			err = run("netsh", "interface", "ipv4", "set", "route", half[0]+"/1", iface, "store=active")
+		}
+		if err != nil {
 			_ = g.Remove()
 			return fmt.Errorf("route %s via %s: %w", half[0], iface, err)
 		}
