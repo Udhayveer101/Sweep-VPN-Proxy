@@ -195,6 +195,7 @@ func subclassProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if getBoolDefault("KeepInTray", true) {
 			procShowWindow.Call(hwnd, swHide)
 		} else {
+			w.a.logf("quit: window closed with Keep in tray off")
 			go systray.Quit()
 		}
 		return 0

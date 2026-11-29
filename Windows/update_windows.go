@@ -191,6 +191,7 @@ func (a *app) installUpdate() {
 	// one still routing.
 	name, _ := windows.UTF16PtrFromString(updateOKKey)
 	ev, _ := windows.CreateEvent(nil, 1, 0, name)
+	a.logf("update: stopping the session to start %s", update.Version)
 	a.onExit()
 	releaseInstance() // the new process takes the single-instance mutex
 	cmd := exec.Command(a.exe, "-updated-from", version)
