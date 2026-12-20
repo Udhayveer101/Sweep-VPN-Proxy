@@ -2,180 +2,36 @@ import SwiftUI
 import SweepVPNCore
 import SweepVPNKit
 
-/// Advanced options live here, deliberately off the home screen.
+/// Settings, deliberately off the home screen.
 public struct SettingsView: View {
     @ObservedObject var model: VPNViewModel
     @Environment(\.dismiss) private var dismiss
-    @State private var diagnostics = ""
-    @State private var showsAdvancedProxy = false
+    #if os(iOS)
+    @State private var showsAdvanced = false
+    #endif
 
     public init(model: VPNViewModel) { self.model = model }
-
-    /// The proxy-only release has no tunnel or filter, so their switches would do nothing.
-    private var showsVPNSettings: Bool { !model.proxyOnly }
 
     public var body: some View {
         NavigationStack {
             Form {
-                Section("WARP setup") {
-                    LabeledContent("Status", value: model.warpRegistered ? "Registered on this \(DeviceNoun.current)" : "Not set up")
-                    Button(model.warpRegistered ? "Open setup guide" : "Set up WARP") {
-                        model.activeSheet = .onboarding
-                    }
-                    Text("The proxy needs a free WARP registration. The guide walks through it and takes any optional keys.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                #if os(iOS)
-                // Connect and the gaming switch live on the home screen.
-                Section("Advanced") {
-                    LabeledContent("WARP SNI") {
-                    TextField("example.com", text: Binding(
-                        get: { model.options.warpSNI },
-                        set: {
-                            var o = model.options
-                            o.warpSNI = $0.trimmingCharacters(in: .whitespaces)
-                            model.options = o
-                        }))
-                        .font(.system(.footnote, design: .monospaced))
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .multilineTextAlignment(.trailing)
-                        .disabled(model.systemProxyEnabled)
-                    }
-                    Text("Sends every app's traffic to Cloudflare WARP inside HTTPS that names an ordinary site, which the network filter lets through. Change the SNI with WARP off.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                #endif
-                if showsVPNSettings {
-                Section("Protection") {
-                    Toggle("Kill switch", isOn: Binding(
-                        get: { model.options.killSwitchEnabled },
-                        set: { var o = model.options; o.killSwitchEnabled = $0; model.apply(options: o) }))
-                    Toggle("Allow local network access", isOn: Binding(
-                        get: { model.options.excludeLocalNetworks },
-                        set: { var o = model.options; o.excludeLocalNetworks = $0; model.apply(options: o) }))
-                    Text("With the kill switch on, traffic is blocked whenever the tunnel is down. Traffic to Apple's own services can still leave outside the tunnel on iOS — that is an OS behaviour Sweep cannot override.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("Connection") {
-                    Picker("Mode", selection: Binding(
-                        get: { model.preference },
-                        set: { model.apply(preference: $0) })) {
-                            ForEach(VPNViewModel.selectableModes, id: \.self) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                    Text("Automatic tries the routes this network is most likely to allow, and only changes route under strict anti-flap rules. Routes with no server to reach are not offered.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                Section("Advanced") {
-                    Picker("Force a route", selection: Binding(
-                        get: { model.forcedRung },
-                        set: { model.apply(forcedRung: $0) })) {
-                            Text("Off").tag(ProtocolRung?.none)
-                            ForEach(model.selectableRungs, id: \.self) { rung in
-                                Text(rung.displayName).tag(ProtocolRung?.some(rung))
-                            }
-                        }
-                    Toggle("Block ads and trackers in DNS", isOn: Binding(
-                        get: { model.options.dnsFilteringEnabled },
-                        set: { var o = model.options; o.dnsFilteringEnabled = $0; model.apply(options: o) }))
-                    Text("Forcing a route disables racing and automatic fallback. Leave it off unless you are debugging a specific network.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                }
                 #if os(macOS)
-                if showsVPNSettings {
-                Section("Blocked sites") {
-                    TextField("One domain per line", text: Binding(
-                        get: { model.options.blockedDomains.joined(separator: "\n") },
-                        set: {
-                            var o = model.options
-                            o.blockedDomains = $0.split(separator: "\n")
-                                .map { String($0).trimmingCharacters(in: .whitespaces) }
-                                .filter { !$0.isEmpty }
-                            model.apply(options: o)
-                        }), axis: .vertical)
-                        .lineLimit(3...10)
-                        .font(.system(.footnote, design: .monospaced))
-                    Text("Blocked at the connection, not just in DNS, so it holds even when the VPN is off. Subdomains are included. Needs the second kill-switch layer below to be on.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                }
-                #endif
-                #if os(macOS)
-                // Connect and the gaming switch live on the home screen. What
-                // is left here is for pointing one app at the proxy by hand.
-                Section {
-                    DisclosureGroup("Advanced proxy", isExpanded: $showsAdvancedProxy) {
-                        Toggle("WARP", isOn: Binding(
-                            get: { model.options.warpEnabled },
-                            set: { model.setWarp(enabled: $0) }))
-                        if let status = model.warpStatusText {
-                            Text(status).font(.footnote)
-                                .foregroundStyle(model.warpState.isFailed ? Midnight.danger : .secondary)
-                                .textSelection(.enabled)
+                MacSettingsSection(model: model, showsConnectionToggles: model.proxyOnly)
+                #else
+                if model.proxyOnly {
+                    Section("General") {
+                        Toggle(isOn: $model.connectOnOpenEnabled) {
+                            Text("Connect on open")
+                            Text("On: connects when you open Sweep. Off: waits for the power button.")
                         }
-                        TextField("WARP SNI", text: Binding(
-                            get: { model.options.warpSNI },
-                            set: {
-                                var o = model.options
-                                o.warpSNI = $0.trimmingCharacters(in: .whitespaces)
-                                model.apply(options: o)
-                            }))
-                            .font(.system(.footnote, design: .monospaced))
-                            .disabled(model.options.warpEnabled)
-                        Text("The site name WARP's HTTPS shows the network. Change it with WARP off.")
-                            .font(.footnote).foregroundStyle(.secondary)
-
-                        Toggle("Local proxy", isOn: Binding(
-                            get: { model.options.localProxyEnabled },
-                            set: { model.setLocalProxy(enabled: $0) }))
-                        if case .listening(let port) = model.proxyState {
-                            // `\(port)` on its own renders as "1,080" — SwiftUI
-                            // gives an Int the locale's grouping separator, which
-                            // in a port number reads as a typo.
-                            Text("SOCKS5 and HTTP CONNECT on 127.0.0.1:\(String(port)) → \(model.proxyUpstreamLabel)")
-                                .font(.footnote).foregroundStyle(.secondary)
-                                .textSelection(.enabled)
-                        } else if case .failed(let why) = model.proxyState {
-                            Text(why).font(.footnote).foregroundStyle(Midnight.danger)
-                        }
-                        Toggle("Route proxy through Worker", isOn: Binding(
-                            get: { model.options.proxyThroughWorker },
-                            set: { model.setProxyThroughWorker($0) }))
-                            .disabled(!model.options.localProxyEnabled)
-                        Text("Point one app at the local proxy to send only that app through WARP or your Cloudflare Worker. It listens on this Mac only.")
-                            .font(.footnote).foregroundStyle(.secondary)
-
-                        TextField("Tor bridge lines (one per line, optional)",
-                                  text: Binding(
-                                    get: { model.options.torBridges.joined(separator: "\n") },
-                                    set: {
-                                        var o = model.options
-                                        o.torBridges = $0.split(separator: "\n")
-                                            .map { String($0).trimmingCharacters(in: .whitespaces) }
-                                            .filter { !$0.isEmpty }
-                                        model.apply(options: o)
-                                    }),
-                                  axis: .vertical)
-                            .lineLimit(2...6)
-                            .font(.system(.footnote, design: .monospaced))
                     }
                 }
-                if showsVPNSettings {
-                MacSettingsSection(model: model,
-                                   tunnelExtensionID: model.tunnelExtensionID,
-                                   filterExtensionID: model.filterExtensionID)
-                }
                 #endif
-                if showsVPNSettings {
-                SecurityPanel(model: model, signingKeyFingerprint: model.signingKeyFingerprint)
-                Section("Configuration") {
-                    Text(model.configStatus ?? "No configuration loaded yet.")
+                Section("Help") {
+                    Button("Set up again") { model.activeSheet = .onboarding }
+                    Button("Connection log") { model.activeSheet = .connectionLog }
+                    Text("The connection log contains no IP addresses, domains or DNS names.")
                         .font(.footnote).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
                 }
                 #if os(macOS)
                 Section("Updates") {
@@ -207,18 +63,28 @@ public struct SettingsView: View {
                     }
                 }
                 #endif
-                Section("Diagnostics") {
-                    Button("View connection log") { model.activeSheet = .connectionLog }
-                    Button("Export diagnostics") {
-                        Task { diagnostics = await model.exportDiagnostics() }
+                #if os(iOS)
+                Section {
+                    DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                        LabeledContent("Disguise name") {
+                            TextField("example.com", text: Binding(
+                                get: { model.options.warpSNI },
+                                set: {
+                                    var o = model.options
+                                    o.warpSNI = $0.trimmingCharacters(in: .whitespaces)
+                                    model.options = o
+                                }))
+                                .font(.system(.footnote, design: .monospaced))
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .multilineTextAlignment(.trailing)
+                                .disabled(model.systemProxyEnabled)
+                        }
+                        Text("The website your connection appears to visit. Change only if connecting fails. Disconnect first.")
+                            .font(.footnote).foregroundStyle(.secondary)
                     }
-                    if !diagnostics.isEmpty {
-                        ScrollView { Text(diagnostics).font(.caption.monospaced()) }
-                            .frame(maxHeight: 220)
-                    }
-                    Text("Diagnostics contain no IP addresses, domains or DNS names.")
-                        .font(.footnote).foregroundStyle(.secondary)
                 }
+                #endif
             }
             .formStyle(.grouped)
             #if os(macOS)
@@ -226,6 +92,7 @@ public struct SettingsView: View {
             // extra width keeps the longer ones from clipping in the settings
             // window, and the padding keeps body text off the edge.
             .padding(.horizontal, 8)
+            .frame(minWidth: 420, minHeight: 430)
             #endif
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }

@@ -55,6 +55,7 @@ public struct HomeView: View {
             case .setupGuide:   SetupGuideView(model: model)
             case .onboarding:   OnboardingView(model: model).interactiveDismissDisabled()
             case .connectionLog: ConnectionLogView(model: model)
+            case .checkConnection: CheckConnectionView(session: { [model] in model.sessionSummary() })
             }
             }
             .midnightPage()
@@ -247,7 +248,7 @@ struct ProxyHomePanel: View {
         if let why = model.systemProxyError { return (why, true) }
         if !model.connectionIsGaming, case .failed(let why) = model.warpState { return (why, true) }
         if model.gameState == .starting { return ("macOS will ask for your admin password.", false) }
-        if model.gameState == .running { return ("This Mac's IPv4 internet traffic goes through WARP, games included. The local network stays direct.", false) }
+        if model.gameState == .running { return ("Protects this Mac's internet (IPv4), games included. Your local network stays direct.", false) }
         if model.systemProxyEnabled { return ("Apps that use the system proxy go through WARP.", false) }
         if model.connectionActive { return ("Starting WARP…", false) }
         return ("Routes the whole Mac through WARP, so games work too.", false)
@@ -283,6 +284,14 @@ struct ProxyHomePanel: View {
                     .multilineTextAlignment(.center).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(minHeight: 40, alignment: .top)
+            }
+            if model.warpRegistered {
+                Button("Check connection") { model.activeSheet = .checkConnection }
+                    #if os(macOS)
+                    .buttonStyle(.link)
+                    #else
+                    .buttonStyle(.borderless)
+                    #endif
             }
             if !model.warpRegistered {
                 Button { model.activeSheet = .onboarding } label: {

@@ -100,6 +100,22 @@ public final class WarpController: @unchecked Sendable {
         }
     }
 
+    /// True only when the system says no tunnel of ours is up or coming up.
+    /// Unreadable counts as busy, so a caller never restarts a live tunnel.
+    public static func tunnelIsIdle() async -> Bool {
+        do {
+            guard let status = try await existingManager()?.connection.status else { return true }
+            return status == .disconnected || status == .invalid
+        } catch {
+            return false
+        }
+    }
+
+    /// When the running tunnel came up, which survives the app being closed.
+    public static func connectedDate() async -> Date? {
+        (try? await existingManager())?.connection.connectedDate
+    }
+
     private func observe(_ manager: NETunnelProviderManager) {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         let connection = manager.connection

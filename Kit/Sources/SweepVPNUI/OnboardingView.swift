@@ -77,7 +77,7 @@ public struct OnboardingView: View {
 }
 
 /// Step-by-step WARP setup for someone who has never opened a terminal. Every
-/// value the proxy needs is entered here; nothing has to be edited in code.
+/// value WARP needs is entered here; nothing has to be edited in code.
 struct WarpSetupGuide: View {
     @ObservedObject var model: VPNViewModel
     let close: () -> Void
@@ -86,7 +86,6 @@ struct WarpSetupGuide: View {
     @State private var showExtras = false
     @State private var licenseKey = ""
     @State private var teamToken = ""
-    @State private var showWorker = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -94,7 +93,7 @@ struct WarpSetupGuide: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     step(1, "What you need", done: true) {
-                        Text("Nothing to buy and no account to create. Sweep's proxy runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.")
+                        Text("Nothing to buy and no account to create. Sweep runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.")
                     }
                     step(2, "Register this \(DeviceNoun.current) with WARP", done: model.warpRegistered) {
                         registration
@@ -111,14 +110,10 @@ struct WarpSetupGuide: View {
                     #else
                     step(3, "Connect", done: false) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("**Whole Mac:** press the power button on the main screen. macOS asks for your admin password to change routing. Everything goes through WARP, including the traffic games send outside a proxy.")
-                            Text("**One app only:** Settings ▸ **Advanced proxy** ▸ turn on **WARP** and **Local proxy**, then set that app's SOCKS5 proxy to `127.0.0.1` port `\(String(model.options.localProxyPort))`.")
-                            Text("Sweep undoes the network change when it quits.")
+                            Text("Press the power button on the main screen. macOS asks for your admin password, because every app and game goes through WARP.")
+                            Text("Sweep undoes the network change when you disconnect or quit.")
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                    step(4, "Optional: your own relay Worker", done: false) {
-                        worker
                     }
                     #endif
                 }
@@ -157,7 +152,7 @@ struct WarpSetupGuide: View {
     private var registration: some View {
         VStack(alignment: .leading, spacing: 10) {
             if model.warpRegistered {
-                Label("Registered. The proxy is ready to use.", systemImage: "checkmark.circle.fill")
+                Label("Registered. You can connect now.", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Midnight.good)
                 // A key that failed on the first try can still be added later.
                 DisclosureGroup("Add a WARP+ license key (optional)", isExpanded: $showExtras) {
@@ -219,24 +214,6 @@ struct WarpSetupGuide: View {
             }
         }
     }
-
-    #if os(macOS)
-    private var worker: some View {
-        DisclosureGroup("Only needed for the Connect (VPN) button, not the proxy", isExpanded: $showWorker) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("If your network blocks VPNs, the Connect button can carry its traffic through a Cloudflare Worker you own. Deploy one with `Tools/worker-tunnel/deploy.sh` (needs a free Cloudflare account) and paste the URL and token it prints.")
-                    .foregroundStyle(.secondary)
-                TextField("https://sweep-relay-mirror.<you>.workers.dev", text: $model.workerURLText)
-                    .textFieldStyle(.roundedBorder)
-                SecureField("Worker token", text: $model.workerToken)
-                    .textFieldStyle(.roundedBorder)
-                Button("Save Worker") { model.saveWorkerSettings() }
-            }
-            .padding(.top, 6)
-        }
-        .onAppear { model.loadWorkerSettings() }
-    }
-    #endif
 
     private func step<Content: View>(_ number: Int, _ title: String, done: Bool,
                                      @ViewBuilder content: () -> Content) -> some View {

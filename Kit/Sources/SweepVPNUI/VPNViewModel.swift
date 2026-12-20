@@ -2,6 +2,9 @@ import Foundation
 import SwiftUI
 import NetworkExtension
 import Network
+#if os(iOS)
+import WidgetKit
+#endif
 import SweepVPNCore
 import SweepVPNKit
 
@@ -33,6 +36,35 @@ public final class VPNViewModel: ObservableObject {
     private var protocolNoteClearTask: Task<Void, Never>?
     @Published public private(set) var isBusy = false
 
+    /// Settings ▸ General ▸ Connect on open.
+    @Published public var connectOnOpenEnabled = UserDefaults.standard.bool(forKey: "sweep.connectOnOpen") {
+        didSet { UserDefaults.standard.set(connectOnOpenEnabled, forKey: "sweep.connectOnOpen") }
+    }
+    /// Set once the launch had its chance, or the user pressed the button first.
+    var didConnectOnOpen = false
+    /// When the current connection came up, for the Check connection sheet.
+    var connectedSince: Date?
+
+    #if os(macOS)
+    @Published public private(set) var dropAlertEnabled = UserDefaults.standard.bool(forKey: "sweep.dropAlert")
+    @Published public private(set) var dropAlertDenied = false
+    var usage = UsageMeter()
+    var dropWatch = DropWatch()
+    var sessionTask: Task<Void, Never>?
+
+    public func setDropAlert(_ on: Bool) {
+        dropAlertEnabled = on
+        dropAlertDenied = false
+        dropWatch = DropWatch()
+        UserDefaults.standard.set(on, forKey: "sweep.dropAlert")
+        guard on else { return }
+        Task { @MainActor in
+            let allowed = await DropNotifier.shared.authorize()
+            self.dropAlertDenied = !allowed
+        }
+    }
+    #endif
+
     /// The shared journal, written by this process and by the extension.
     let log = EventLog.shared
     /// Snapshot of the journal for the log screen. Republished on a timer while
@@ -44,7 +76,7 @@ public final class VPNViewModel: ObservableObject {
     /// modifiers sit on the same view — they fight, and the wrong one wins — so
     /// there is a single presentation slot rather than a bool per screen.
     public enum Sheet: String, Identifiable, Sendable {
-        case settings, serverPicker, publicRelays, setupGuide, onboarding, connectionLog
+        case settings, serverPicker, publicRelays, setupGuide, onboarding, connectionLog, checkConnection
         public var id: String { rawValue }
     }
     @Published public var activeSheet: Sheet?
@@ -334,7 +366,9 @@ public final class VPNViewModel: ObservableObject {
 
     // MARK: Gaming mode
 
-    @Published public internal(set) var gameState: GameModeController.State = .stopped
+    @Published public internal(set) var gameState: GameModeController.State = .stopped {
+        didSet { gameStateChanged() }
+    }
     private var game: GameModeController?
 
     public var gameStatusText: String? {
@@ -360,6 +394,9 @@ public final class VPNViewModel: ObservableObject {
 
         armSystemProxyWhenReady = false
         applySystemProxy(false)
+        connectedSince = nil
+        usage = UsageMeter()
+        dropWatch = DropWatch()
         // Same reason as in setEverythingThroughWarp: never pull the listener
         // out from under a system proxy setting that could not be undone.
         guard !systemProxyEnabled else {
@@ -397,6 +434,7 @@ public final class VPNViewModel: ObservableObject {
     public var connectionIsGaming: Bool { gameState != .stopped }
 
     public func toggleConnection() {
+        didConnectOnOpen = true
         if connectionActive {
             if game != nil { setGameMode(enabled: false) }
             if systemProxyEnabled || armSystemProxyWhenReady { setEverythingThroughWarp(false) }
@@ -406,6 +444,67 @@ public final class VPNViewModel: ObservableObject {
             systemProxyError = nil
             setGameMode(enabled: true)
         }
+    }
+
+    /// Called once the window is up.
+    public func connectOnOpen() {
+        guard proxyOnly, shouldConnectOnOpen(enabled: connectOnOpenEnabled, registered: warpRegistered,
+                                             active: connectionActive, done: didConnectOnOpen) else {
+            didConnectOnOpen = true
+            return
+        }
+        toggleConnection()   // not active, so this connects
+    }
+
+    // MARK: Session (time, data, drop alert)
+
+    private func gameStateChanged() {
+        switch gameState {
+        case .running:
+            if connectedSince == nil { connectedSince = Date() }
+            sampleUsage()
+        case .failed:
+            connectedSince = nil
+        case .stopped:
+            connectedSince = nil
+            sessionTask?.cancel()
+            sessionTask = nil
+            return
+        case .starting:
+            break
+        }
+        guard sessionTask == nil else { return }
+        sessionTask = Task { [weak self] in
+            var last = Date()
+            let check = ConnectionCheck()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self else { return }
+                self.sampleUsage()
+                guard self.dropAlertEnabled else { last = Date(); continue }
+                // "Running" alone is not proof: the state stays put while usque
+                // restarts or reconnects, so ask what actually gets through.
+                var up = false
+                if self.gameState == .running { up = await check.trace()?.warp == true }
+                guard !Task.isCancelled else { return }
+                let now = Date()
+                if self.dropWatch.observe(up: up, elapsed: now.timeIntervalSince(last)) {
+                    DropNotifier.shared.post()
+                }
+                last = now
+            }
+        }
+    }
+
+    private func sampleUsage() {
+        guard gameState == .running, let c = TunnelCounters.read() else { return }
+        usage.add(interface: c.interface, received: c.received, sent: c.sent)
+    }
+
+    /// Nil when not connected.
+    func sessionSummary() -> String? {
+        sampleUsage()
+        return SessionSummary.text(since: connectedSince, now: Date(), bytes: usage.total > 0 ? usage.total : nil)
     }
 
     /// Gaming mode owns the routing table; leaving it set after the app quits
@@ -519,7 +618,9 @@ public final class VPNViewModel: ObservableObject {
     // name so the home panel and setup guide are shared; here it means "this
     // device is routed through WARP".
 
-    @Published public internal(set) var warpState: WarpController.State = .stopped
+    @Published public internal(set) var warpState: WarpController.State = .stopped {
+        didSet { warpStateChanged(from: oldValue) }
+    }
     private lazy var warp = WarpController(sni: options.warpSNI)
 
     @Published public internal(set) var warpRegistered = WarpRegistration.isRegistered()
@@ -552,7 +653,37 @@ public final class VPNViewModel: ObservableObject {
     // What the home screen's one button needs, under the Mac's names.
     public var connectionActive: Bool { systemProxyEnabled }
     public var connectionEstablished: Bool { warpState == .running }
-    public func toggleConnection() { setEverythingThroughWarp(!connectionActive) }
+    public func toggleConnection() {
+        didConnectOnOpen = true
+        setEverythingThroughWarp(!connectionActive)
+    }
+
+    /// Called once per launch, in the foreground.
+    public func connectOnOpen() async {
+        let wanted = proxyOnly && shouldConnectOnOpen(enabled: connectOnOpenEnabled, registered: warpRegistered,
+                                                      active: connectionActive, done: didConnectOnOpen)
+        didConnectOnOpen = true
+        // The tunnel outlives the app, so ask the system before touching it.
+        guard wanted, await WarpController.tunnelIsIdle(), !connectionActive else { return }
+        setWarp(enabled: true)
+    }
+
+    private func warpStateChanged(from old: WarpController.State) {
+        guard warpState != old else { return }
+        if warpState == .running {
+            Task { @MainActor in self.connectedSince = await WarpController.connectedDate() }
+        } else {
+            connectedSince = nil
+        }
+        // The Home Screen widget and the Control Center button show this state.
+        WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
+    }
+
+    /// Nil when not connected. Time only: the tunnel's counters are not the app's to read.
+    func sessionSummary() -> String? {
+        SessionSummary.text(since: connectedSince, now: Date(), bytes: nil)
+    }
 
     public func setWarp(enabled: Bool) {
         systemProxyError = nil
@@ -1359,13 +1490,6 @@ public final class VPNViewModel: ObservableObject {
     public func setShowAccountOnlyServers(_ show: Bool) {
         showAccountOnlyServers = show
         rebuildList()
-    }
-
-    public func exportDiagnostics() async -> String {
-        guard case .diagnostics(let events)? = try? await configurator.send(.exportDiagnostics) else {
-            return "No diagnostics available."
-        }
-        return events.map { "\($0.at) \($0.kind) \($0.detail)" }.joined(separator: "\n")
     }
 
     private func openSystemSettings() {

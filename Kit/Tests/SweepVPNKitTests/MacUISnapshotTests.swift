@@ -132,16 +132,11 @@ final class MacUISnapshotTests: XCTestCase {
 
     /// Settings uses `.formStyle(.grouped)`, which does not lay out in an
     /// off-screen render pass, so this is NOT a visual check — it only proves the
-    /// view and its macOS-only section construct and expose the right extension
-    /// identifiers. The macOS Settings layout itself is unverified here; it needs
-    /// a look at the running app.
-    func testSettingsConstructsWithTheMacSection() throws {
+    /// view and its macOS-only section construct.
+    func testSettingsConstructs() throws {
         let model = makeModel(state: .disconnected, servers: servers())
-        XCTAssertEqual(model.tunnelExtensionID, "com.sweep.vpn.mac.tunnel")
-        XCTAssertEqual(model.filterExtensionID, "com.sweep.vpn.mac.filter")
         _ = SettingsView(model: model).body
-        _ = MacSettingsSection(model: model, tunnelExtensionID: model.tunnelExtensionID,
-                               filterExtensionID: model.filterExtensionID).body
+        _ = MacSettingsSection(model: model, showsConnectionToggles: true).body
     }
 
     /// Gaming mode is the only way to connect. The test host has no bundled
@@ -192,6 +187,25 @@ final class MacUISnapshotTests: XCTestCase {
         _ = try shot("proxy-home-failed")
         XCTAssertNotEqual(try pixels(of: idle), try pixels(of: gaming),
                           "the panel does not follow the connection state")
+    }
+
+    func testCheckConnectionRendersEachState() throws {
+        func shot(_ name: String, _ set: (CheckConnectionModel) -> Void) throws -> NSImage {
+            let model = CheckConnectionModel()
+            set(model)
+            return try render(CheckConnectionView(model: model, session: { "Connected for 1 h 12 min · 340 MB used" })
+                                .background(Color.black)
+                                .environment(\.colorScheme, .dark),
+                              size: CGSize(width: 420, height: 460), name: name)
+        }
+        let checking = try shot("check-checking") { _ in }
+        let protected = try shot("check-protected") {
+            $0.phase = .known(.init(warp: true, country: "IN"))
+            $0.speed = .done(down: 84.2, up: 9.4, label: "Measured with VPN")
+        }
+        _ = try shot("check-unprotected") { $0.phase = .known(.init(warp: false, country: "IN")) }
+        _ = try shot("check-unknown") { $0.phase = .unknown; $0.speed = .uploading(down: 22) }
+        XCTAssertNotEqual(try pixels(of: checking), try pixels(of: protected))
     }
 
     func testOnboardingRenders() throws {

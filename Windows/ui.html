@@ -127,6 +127,19 @@ select, input[type=text], input[type=password] { font: inherit; color: var(--tex
 input.mono, .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
 input[type=text], input[type=password] { width: 100%; }
 input:disabled, select:disabled { opacity: .5; }
+details.advanced summary { color: var(--secondary); list-style-position: inside; margin-top: 18px; cursor: pointer; }
+/* Check connection */
+.verdict { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; margin: 8px 0 20px; }
+.verdict svg { width: 46px; height: 46px; color: var(--secondary); }
+.verdict svg.on { color: var(--green); }
+.verdict svg.off, .verdict svg.unknown { color: var(--orange); }
+.verdict .headline { font-size: 20px; }
+.verdict .detail { margin: 0; min-height: 40px; }
+.meter { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px; border-radius: 14px;
+  background: var(--card); text-align: center; }
+.figures { display: flex; width: 100%; }
+.figures > div { flex: 1; display: flex; flex-direction: column; }
+.figures b { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
 /* Setup guide steps */
 .step { display: flex; gap: 12px; padding: 14px; border-radius: 12px; background: var(--card); margin-bottom: 14px; align-items: flex-start; }
 .step .num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
@@ -182,6 +195,7 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
       <div class="headline" id="headline"></div>
       <div class="detail selectable" id="detail"></div>
     </div>
+    <button class="link" id="checkLink" onclick="openSheet('check')">Check connection</button>
     <button class="primary hidden" id="setupBtn" style="max-width:220px" onclick="openSheet('setup')">Set up WARP</button>
   </section>
 
@@ -201,39 +215,28 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
     <div class="sheet-bar"><div class="left"><button class="bordered" onclick="closeSheet()">Done</button></div>
       <h2>Settings</h2><div class="right"></div></div>
     <div class="sheet-body">
-      <div class="section-title">WARP setup</div>
-      <div class="group">
-        <div class="r"><span class="label">Status</span><span class="value" id="sRegistered"></span></div>
-        <div class="r"><button class="link" id="sSetupBtn" onclick="openSheet('setup')"></button></div>
-        <div class="r"><span class="foot">Gaming mode needs a free WARP registration. The guide walks through it and takes any optional keys.</span></div>
-      </div>
-
-      <div class="section-title">Gaming</div>
-      <div class="group">
-        <div class="r hidden" id="sGameStatusRow"><span class="foot selectable" id="sGameStatus"></span></div>
-        <div class="r"><span class="label">Disguise</span>
-          <select id="sDisguise" onchange="sweep('setDisguise', this.value)">
-            <option value="standby">Reconnect on drops (recommended)</option>
-            <option value="rotate">Rotate flows early</option>
-          </select></div>
-        <div class="r"><span class="foot">Routes the whole PC, games included, through WARP at the packet level, so traffic games send over UDP is carried too. Needs administrator rights (Windows asks). Reconnecting on drops rebuilds the tunnel each time the network drops it, in about a second, and is the right choice for games. Rotating flows retires each tunnel before the network can drop it, but measured cost is a stall every minute or two — fine for downloads, bad for a game. Change the disguise while disconnected.</span></div>
-      </div>
-
-      <div class="section-title">Connection</div>
-      <div class="group">
-        <div class="r col"><span class="label">WARP SNI</span>
-          <input type="text" class="mono" id="sSNI" spellcheck="false" autocomplete="off"
-                 onchange="sweep('setSNI', this.value)"></div>
-        <div class="r"><span class="foot">Sends traffic to Cloudflare WARP inside HTTPS that names an ordinary site, which the network filter lets through. Change the SNI with WARP off.</span></div>
-      </div>
-
-      <div class="section-title">This PC</div>
+      <div class="section-title">General</div>
       <div class="group">
         <div class="r"><span class="label">Start Sweep with Windows</span>
-          <label class="switch"><input type="checkbox" id="sStartup" onchange="sweep('setStartup', this.checked)"><i></i></label></div>
-        <div class="r"><span class="label">Keep running in the tray when the window closes</span>
-          <label class="switch"><input type="checkbox" id="sTray" onchange="sweep('setKeepInTray', this.checked)"><i></i></label></div>
-        <div class="r"><span class="foot">With this off, closing the window quits Sweep and puts your proxy settings back, like the Mac app. With it on, WARP keeps running and the icon near the clock reopens this window.</span></div>
+          <label class="switch"><input type="checkbox" id="sStartup" aria-label="Start Sweep with Windows" onchange="sweep('setStartup', this.checked)"><i></i></label></div>
+        <div class="r"><span class="foot">On: Sweep starts when you sign in. Off: you open it yourself.</span></div>
+        <div class="r"><span class="label">Connect on open</span>
+          <label class="switch"><input type="checkbox" id="sConnect" aria-label="Connect on open" onchange="sweep('setConnectOnOpen', this.checked)"><i></i></label></div>
+        <div class="r"><span class="foot">On: connects when Sweep opens (Windows still asks permission). Off: waits for the power button.</span></div>
+        <div class="r"><span class="label">Alert me if the VPN drops</span>
+          <label class="switch"><input type="checkbox" id="sDrop" aria-label="Alert me if the VPN drops" onchange="sweep('setDropAlert', this.checked)"><i></i></label></div>
+        <div class="r"><span class="foot">On: one notification after about a minute down. Off: no alerts.</span></div>
+        <div class="r"><span class="label">Keep running in the tray</span>
+          <label class="switch"><input type="checkbox" id="sTray" aria-label="Keep running in the tray" onchange="sweep('setKeepInTray', this.checked)"><i></i></label></div>
+        <div class="r"><span class="foot">On: closing the window keeps you connected. Off: closing quits and disconnects.</span></div>
+      </div>
+
+      <div class="section-title">Help</div>
+      <div class="group">
+        <div class="r"><button class="link" onclick="openSheet('setup')">Set up again</button></div>
+        <div class="r"><button class="link" onclick="openSheet('log')">Connection log</button>
+          <span class="spacer"></span><button class="link" onclick="sweep('openLogFile')">Open log file</button></div>
+        <div class="r"><span class="foot">The log stays on this PC. Nothing is sent anywhere.</span></div>
       </div>
 
       <div class="section-title">Updates</div>
@@ -246,12 +249,20 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
         <div class="r hidden" id="sUpdStateRow"><span class="foot" id="sUpdState"></span></div>
       </div>
 
-      <div class="section-title">Diagnostics</div>
-      <div class="group">
-        <div class="r"><button class="link" onclick="openSheet('log')">Show connection log</button>
-          <span class="spacer"></span><button class="link" onclick="sweep('openLogFile')">Open log file</button></div>
-        <div class="r"><span class="foot">The log stays on this PC. Nothing is sent anywhere.</span></div>
-      </div>
+      <details class="advanced">
+        <summary class="section-title">Advanced</summary>
+        <div class="group">
+          <div class="r col"><label for="sDisguise">When the connection drops</label>
+            <select id="sDisguise" onchange="sweep('setDisguise', this.value)">
+              <option value="standby">Reconnect quickly (best for games)</option>
+              <option value="rotate">Reconnect early (can stutter)</option>
+            </select></div>
+          <div class="r col"><label for="sSNI">Disguise name</label>
+            <input type="text" class="mono" id="sSNI" spellcheck="false" autocomplete="off"
+                   onchange="sweep('setSNI', this.value)">
+            <span class="foot">The website your connection appears to visit. Change only if connecting fails. Disconnect first.</span></div>
+        </div>
+      </details>
     </div>
   </div>
 </div>
@@ -267,11 +278,11 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
       </div>
       <div class="step"><div class="num done"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg></div>
         <div class="body"><h3>What you need</h3>
-          <div>Nothing to buy and no account to create. Sweep's proxy runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.</div></div></div>
+          <div>Nothing to buy and no account to create. Sweep runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.</div></div></div>
       <div class="step"><div class="num" id="gStep2">2</div>
         <div class="body"><h3>Register this PC with WARP</h3>
           <div id="gRegistered" class="hidden">
-            <div class="good">✓ Registered. The proxy is ready to use.</div>
+            <div class="good">✓ Registered. You can connect now.</div>
             <details><summary>Add a WARP+ license key (optional)</summary>
               <input type="text" class="mono" id="gKey2" placeholder="ab12cd34-ef56gh78-ij90kl12" spellcheck="false">
               <div style="margin-top:8px"><button class="bordered" id="gApply" onclick="applyKey()">Apply key</button></div>
@@ -294,14 +305,38 @@ pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; whi
           <div id="gError" class="error selectable hidden"></div>
         </div></div>
       <div class="step"><div class="num">3</div>
-        <div class="body"><h3>Turn the proxy on</h3>
-          <div><b>Whole PC:</b> on the main screen press the power button. No administrator rights needed. Turn <b>Gaming</b> on first to carry games as well (Windows asks for administrator rights).</div>
-          <div><b>One app only:</b> set that app's HTTP proxy to <code>127.0.0.1</code> port <code id="gPort"></code>.</div>
-          <div class="caption">Sweep puts your own proxy settings back when you turn it off or quit.</div></div></div>
+        <div class="body"><h3>Connect</h3>
+          <div>Press the power button on the main screen. Windows asks for administrator rights, because every app and game goes through WARP.</div>
+          <div class="caption">Sweep undoes the network change when you disconnect or quit.</div></div></div>
     </div>
     <div class="sheet-foot">
       <span class="caption" id="gFootText"></span>
       <button class="bordered" id="gClose" onclick="closeSheet()"></button>
+    </div>
+  </div>
+</div>
+
+<!-- Check connection -->
+<div class="sheet-wrap" id="sheet-check" role="dialog" aria-label="Check connection">
+  <div class="sheet">
+    <div class="sheet-bar"><div class="left"><button class="bordered" onclick="closeSheet()">Done</button></div>
+      <h2>Check connection</h2><div class="right"></div></div>
+    <div class="sheet-body">
+      <div class="verdict" aria-live="polite">
+        <svg id="cIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path id="cMark" d=""/></svg>
+        <div class="headline" id="cTitle"></div>
+        <div class="detail" id="cDetail"></div>
+        <div class="detail hidden" id="cSession"></div>
+      </div>
+      <div class="meter">
+        <div class="figures">
+          <div><span class="caption">Download</span><b id="cDown">–</b><span class="caption">Mbps</span></div>
+          <div><span class="caption">Upload</span><b id="cUp">–</b><span class="caption">Mbps</span></div>
+        </div>
+        <div id="cLabel" role="status"></div>
+        <button class="primary" id="cTest" style="max-width:220px" onclick="sweep('speedtest')">Test speed</button>
+        <div class="caption">A test uses up to 35 MB of data (it counts against a mobile hotspot) and can make a running game stutter.</div>
+      </div>
     </div>
   </div>
 </div>
@@ -336,8 +371,10 @@ function openSheet(name) {
   $("sheet-" + name).classList.add("open");
   if (name === "log") loadLog();
   if (name === "setup") refreshGuide();
+  if (name === "check") sweep("check");
 }
 function closeSheet() {
+  if (sheet === "check") sweep("checkClosed");
   document.querySelectorAll(".sheet-wrap.open").forEach(el => el.classList.remove("open"));
   sheet = null;
 }
@@ -362,7 +399,7 @@ function detail(s, active) {
   if (s.gameState === "failed") return [s.gameStatus || "Gaming mode failed.", true];
   if (!s.game && s.warp === "failed") return [s.status || "WARP failed.", true];
   if (s.gameBusy) return ["Windows will ask for administrator rights.", false];
-  if (s.game && s.gameState === "running") return ["This PC's IPv4 internet traffic goes through WARP, games included. The local network stays direct.", false];
+  if (s.game && s.gameState === "running") return ["Protects this PC's internet (IPv4), games included. Your local network stays direct.", false];
   if (active) return ["Starting WARP…", false];
   if (!s.registered) return ["Register this PC with Cloudflare WARP to begin. It is free.", false];
   return ["Routes the whole PC through WARP, games and their UDP included.", false];
@@ -401,17 +438,18 @@ function render(s) {
     $("updBtn").disabled = working;
   }
 
+  show($("checkLink"), s.registered);
+  renderCheck(s.check);
+
   // Settings
-  $("sRegistered").textContent = s.registered ? "Registered on this PC" : "Not set up";
-  $("sSetupBtn").textContent = s.registered ? "Open setup guide" : "Set up WARP";
   $("sDisguise").value = s.disguise; $("sDisguise").disabled = s.game;
-  show($("sGameStatusRow"), !!s.gameStatus);
-  $("sGameStatus").textContent = s.gameStatus || "";
-  $("sGameStatus").classList.toggle("error", s.gameState === "failed");
   const sni = $("sSNI");
   if (document.activeElement !== sni) sni.value = s.sni;
   sni.disabled = s.game;
   $("sStartup").checked = s.startup;
+  $("sConnect").checked = s.connectOnOpen;
+  $("sDrop").checked = s.dropAlert;
+  show($("cSession"), !!s.session); $("cSession").textContent = s.session || "";
   $("sTray").checked = s.keepInTray;
   $("sVersion").textContent = s.version;
   show($("sUpdAvail"), !!s.update);
@@ -425,8 +463,30 @@ function render(s) {
   $("sUpdState").classList.toggle("error", s.updateState === "failed");
 
   // Guide
-  $("gPort").textContent = String(s.port);
   refreshGuide();
+}
+
+function countryName(code) {
+  try { return code ? new Intl.DisplayNames(["en"], { type: "region" }).of(code) : ""; } catch { return ""; }
+}
+function renderCheck(c) {
+  const country = countryName(c.country);
+  const seen = country ? "Websites see you in " + country + "." : "Country unknown.";
+  const [title, text] = {
+    on: ["Protected by WARP", "Your IPv4 traffic goes through WARP. " + seen],
+    off: ["Not protected", "Traffic is not going through WARP. " + seen],
+    unknown: ["Couldn't check", "Check your internet, then open this again."],
+  }[c.protection] || ["Checking…", ""];
+  $("cTitle").textContent = title; $("cDetail").textContent = text;
+  $("cIcon").setAttribute("class", c.protection);
+  $("cMark").setAttribute("d", c.protection === "on" ? "M8 12l3 3 5-6" : c.protection === "off" ? "M8 8l8 8" : "M12 8v5M12 16.5h.01");
+  const testing = c.speed === "download" || c.speed === "upload";
+  const figure = (v, busy) => v ? v.toFixed(v < 10 ? 1 : 0) : busy ? "…" : "–";
+  $("cDown").textContent = figure(c.down, c.speed === "download");
+  $("cUp").textContent = figure(c.up, c.speed === "upload");
+  show($("cLabel"), !!c.label); $("cLabel").textContent = c.label;
+  $("cTest").disabled = testing;
+  $("cTest").textContent = testing ? "Testing…" : c.speed === "done" ? "Test again" : "Test speed";
 }
 
 function refreshGuide() {

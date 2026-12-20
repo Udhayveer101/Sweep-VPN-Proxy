@@ -21,6 +21,13 @@ struct SweepVPNMacApp: App {
                 .onAppear { model.onAppear(); AppDelegate.model = model }
                 .onDisappear { model.onDisappear() }
                 .task { await Self.refreshConfiguration(into: model) }
+                // Late on purpose: applicationDidFinishLaunching withdraws any
+                // orphaned gaming run, and must not take a new one with it. The
+                // pause also lets the orphan's script put the network back.
+                .task {
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                    model.connectOnOpen()
+                }
         }
         .windowResizability(.contentMinSize)
         .commands { CommandGroup(replacing: .newItem) {} }

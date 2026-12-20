@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"fyne.io/systray"
@@ -255,26 +256,30 @@ func (w *window) eval(js string) {
 
 // uiState is everything ui.html renders. Field names are its contract.
 type uiState struct {
-	Version         string `json:"version"`
-	Registered      bool   `json:"registered"`
-	Warp            string `json:"warp"`
-	Status          string `json:"status"`
-	LastError       string `json:"lastError"`
-	Game            bool   `json:"game"`
-	GameState       string `json:"gameState"`
-	GameStatus      string `json:"gameStatus"`
-	GameBusy        bool   `json:"gameBusy"`
-	Disguise        string `json:"disguise"`
-	SNI             string `json:"sni"`
-	Startup         bool   `json:"startup"`
-	KeepInTray      bool   `json:"keepInTray"`
-	Update          string `json:"update"`
-	UpdateState     string `json:"updateState"`
-	UpdateError     string `json:"updateError"`
-	UpdateNotice    string `json:"updateNotice"`
-	SetupBusy       bool   `json:"setupBusy"`
-	SetupError      string `json:"setupError"`
-	Sheet           string `json:"sheet,omitempty"`
+	Version      string     `json:"version"`
+	Registered   bool       `json:"registered"`
+	Warp         string     `json:"warp"`
+	Status       string     `json:"status"`
+	LastError    string     `json:"lastError"`
+	Game         bool       `json:"game"`
+	GameState    string     `json:"gameState"`
+	GameStatus   string     `json:"gameStatus"`
+	GameBusy     bool       `json:"gameBusy"`
+	Disguise     string     `json:"disguise"`
+	SNI          string     `json:"sni"`
+	Startup      bool       `json:"startup"`
+	KeepInTray   bool       `json:"keepInTray"`
+	Update       string     `json:"update"`
+	UpdateState  string     `json:"updateState"`
+	UpdateError  string     `json:"updateError"`
+	UpdateNotice string     `json:"updateNotice"`
+	SetupBusy    bool       `json:"setupBusy"`
+	SetupError   string     `json:"setupError"`
+	Check        checkState `json:"check"`
+	Session      string     `json:"session"` // time and data; "" when not connected
+	ConnectOpen  bool       `json:"connectOnOpen"`
+	DropAlert    bool       `json:"dropAlert"`
+	Sheet        string     `json:"sheet,omitempty"`
 }
 
 func (a *app) snapshot() uiState {
@@ -284,7 +289,8 @@ func (a *app) snapshot() uiState {
 		disguise = "rotate"
 	}
 	s := uiState{Version: version, Registered: a.registered(), SNI: a.sni(),
-		Startup: startsWithWindows(), KeepInTray: getBoolDefault("KeepInTray", true), Disguise: disguise}
+		Startup: startsWithWindows(), KeepInTray: getBoolDefault("KeepInTray", true), Disguise: disguise, Check: a.check.snapshot(),
+		ConnectOpen: getBool("ConnectOnOpen"), DropAlert: getBool("DropAlert")}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s.Warp = [...]string{"stopped", "starting", "running", "failed"}[a.warpState]
@@ -292,6 +298,7 @@ func (a *app) snapshot() uiState {
 		s.Status = status
 	}
 	s.LastError = a.lastError
+	s.Session = sessionText(a.since, time.Now(), a.usage.total)
 	s.Game, s.GameState, s.GameBusy = a.gameOn, a.gameState, a.gameBusy
 	if a.gameOn {
 		s.GameStatus = status
@@ -312,6 +319,17 @@ func (a *app) handle(action, arg string) {
 	switch action {
 	case "toggle":
 		a.toggleGame() // the home screen's one button
+	case "check":
+		a.sampleUsage()
+		a.changed()
+		a.check.open()
+		return
+	case "checkClosed":
+		a.check.close()
+		return
+	case "speedtest":
+		a.check.speedTest()
+		return
 	case "dismissNotice":
 		a.mu.Lock()
 		a.updateNotice = ""
@@ -331,6 +349,13 @@ func (a *app) handle(action, arg string) {
 		setString("SNI", sni)
 	case "setStartup":
 		a.setStartup(on)
+	case "setConnectOnOpen":
+		setBool("ConnectOnOpen", on)
+	case "setDropAlert":
+		setBool("DropAlert", on)
+		a.mu.Lock()
+		a.drop = dropWatch{}
+		a.mu.Unlock()
 	case "setKeepInTray":
 		setBool("KeepInTray", on)
 	case "checkUpdate":

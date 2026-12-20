@@ -68,6 +68,12 @@ type app struct {
 	updateNotice string // what the last update did, until dismissed
 	installing   bool
 
+	check *checker // the "Check connection" sheet
+
+	since time.Time // when this connection first came up; zero while off
+	usage usageMeter
+	drop  dropWatch
+
 	mStatus, mGame, mSetup, mStartup, mUpdate *systray.MenuItem
 }
 
@@ -254,11 +260,9 @@ func (a *app) onReady() {
 	mQuit := systray.AddMenuItem("Quit Sweep VPN", "")
 
 	a.ui = newWindow(a)
+	a.check = newChecker(a.ui.push)
 	a.changed()
 
-	if startInGameMode && a.registered() {
-		go a.setGameMode(true)
-	}
 	if openAtStart {
 		if !a.registered() {
 			a.ui.openSheet("setup") // picked up when the page loads
@@ -267,11 +271,17 @@ func (a *app) onReady() {
 	}
 	go a.watchShowRequests()
 	go a.watchGameRoutes()
+	go a.watchSession()
 
 	// Everything an update could have broken has run by now.
 	if updatedFrom != "" {
 		a.logf("updated from %s", updatedFrom)
 		confirmUpdate(updatedFrom)
+	}
+	// After the update is confirmed: connecting may hand over to an elevated
+	// copy. That copy gets -game, so this runs once either way.
+	if a.registered() && (startInGameMode || getBool("ConnectOnOpen")) {
+		go a.setGameMode(true)
 	}
 	if n := getString(noticeValue); n != "" {
 		setString(noticeValue, "")
@@ -416,6 +426,7 @@ func (a *app) setGameMode(on bool) {
 	}
 	a.mu.Lock()
 	a.gameOn, a.gameGW, a.gameState, a.gameMsg = true, gateway, "starting", ""
+	a.since, a.usage, a.drop = time.Time{}, usageMeter{}, dropWatch{}
 	a.mu.Unlock()
 	a.changed()
 	a.warp.SetMode(true, a.flowTTL(), a.sni(), a.wireGuard(true))
@@ -426,6 +437,7 @@ func (a *app) stopGame() {
 	a.mu.Lock()
 	was := a.gameOn
 	a.gameOn, a.gameState, a.gameMsg = false, "stopped", ""
+	a.since = time.Time{}
 	a.mu.Unlock()
 	if !was {
 		return
@@ -496,6 +508,9 @@ func (a *app) applyGameRoutes() {
 	still := a.gameOn
 	if still && err == nil {
 		a.gameState, a.gameMsg = "running", ""
+		if a.since.IsZero() {
+			a.since = time.Now()
+		}
 	} else if still {
 		a.gameState, a.gameMsg = "failed", "Could not route through the tunnel: "+err.Error()
 	}

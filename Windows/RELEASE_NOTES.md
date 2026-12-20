@@ -2,6 +2,12 @@ Sweep VPN for Windows 10/11 (64-bit). One file, no installer, no account.
 
 **Install:** download `SweepVPN-…-windows-x64.exe` and run it. Windows SmartScreen will say it "protected your PC" because the app is not code-signed: click **More info → Run anyway**.
 
+**New in 2.8**
+- **Check connection:** shows whether you are protected, from which country, how long you have been connected, data used, and a speed test.
+- **Connect on open** (off by default).
+- **Drop alert** (off by default): one notification if the connection stays down for about a minute.
+- **Simpler Settings:** options that did nothing are gone.
+
 **New in 2.7**
 - **Gaming mode puts its routes back** when a network change drops them.
 - **A silent tunnel recovers sooner:** when moving to a new socket brings nothing back, a new handshake is sent after 1 s instead of waiting for WireGuard's own timer.
