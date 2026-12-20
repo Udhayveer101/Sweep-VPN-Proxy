@@ -20,9 +20,35 @@ enum VPNSwitch {
         }
     }
 
-    static func isOn() async -> Bool {
-        guard let status = try? await manager()?.connection.status else { return false }
-        return status == .connected || status == .connecting || status == .reasserting
+    enum Phase { case off, connecting, on, disconnecting }
+
+    struct State: Sendable {
+        var phase = Phase.off
+        /// When the running tunnel came up; nil until it has.
+        var since: Date?
+        var isOn: Bool { phase == .on || phase == .connecting }
+    }
+
+    static func state() async -> State {
+        guard let connection = try? await manager()?.connection else { return State() }
+        switch connection.status {
+        case .connected: return State(phase: .on, since: connection.connectedDate)
+        case .connecting, .reasserting: return State(phase: .connecting, since: connection.connectedDate)
+        case .disconnecting: return State(phase: .disconnecting)
+        default: return State()
+        }
+    }
+
+    static func isOn() async -> Bool { await state().isOn }
+
+    /// Waits, for 10 s at most, for the tunnel to get where it was sent.
+    /// WidgetKit redraws when the intent returns, and a tunnel still on its
+    /// way has no connected time to show.
+    static func settle(_ on: Bool) async {
+        for _ in 0..<40 {
+            if await state().phase == (on ? .on : .off) { return }
+            try? await Task.sleep(for: .milliseconds(250))
+        }
     }
 
     static func set(_ on: Bool) async throws {
@@ -50,6 +76,7 @@ struct SetVPNIntent: SetValueIntent, LiveActivityIntent {
 
     func perform() async throws -> some IntentResult {
         try await VPNSwitch.set(value)
+        await VPNSwitch.settle(value)
         WidgetCenter.shared.reloadAllTimelines()
         if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
         return .result()
