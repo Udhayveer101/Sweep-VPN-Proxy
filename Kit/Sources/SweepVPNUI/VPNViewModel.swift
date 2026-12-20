@@ -1,6 +1,10 @@
 import Foundation
 import SwiftUI
 import NetworkExtension
+import Network
+#if os(iOS)
+import WidgetKit
+#endif
 import SweepVPNCore
 import SweepVPNKit
 
@@ -32,6 +36,35 @@ public final class VPNViewModel: ObservableObject {
     private var protocolNoteClearTask: Task<Void, Never>?
     @Published public private(set) var isBusy = false
 
+    /// Settings ▸ General ▸ Connect on open.
+    @Published public var connectOnOpenEnabled = UserDefaults.standard.bool(forKey: "sweep.connectOnOpen") {
+        didSet { UserDefaults.standard.set(connectOnOpenEnabled, forKey: "sweep.connectOnOpen") }
+    }
+    /// Set once the launch had its chance, or the user pressed the button first.
+    var didConnectOnOpen = false
+    /// When the current connection came up, for the Check connection sheet.
+    var connectedSince: Date?
+
+    #if os(macOS)
+    @Published public private(set) var dropAlertEnabled = UserDefaults.standard.bool(forKey: "sweep.dropAlert")
+    @Published public private(set) var dropAlertDenied = false
+    var usage = UsageMeter()
+    var dropWatch = DropWatch()
+    var sessionTask: Task<Void, Never>?
+
+    public func setDropAlert(_ on: Bool) {
+        dropAlertEnabled = on
+        dropAlertDenied = false
+        dropWatch = DropWatch()
+        UserDefaults.standard.set(on, forKey: "sweep.dropAlert")
+        guard on else { return }
+        Task { @MainActor in
+            let allowed = await DropNotifier.shared.authorize()
+            self.dropAlertDenied = !allowed
+        }
+    }
+    #endif
+
     /// The shared journal, written by this process and by the extension.
     let log = EventLog.shared
     /// Snapshot of the journal for the log screen. Republished on a timer while
@@ -43,7 +76,7 @@ public final class VPNViewModel: ObservableObject {
     /// modifiers sit on the same view — they fight, and the wrong one wins — so
     /// there is a single presentation slot rather than a bool per screen.
     public enum Sheet: String, Identifiable, Sendable {
-        case settings, serverPicker, publicRelays, setupGuide, onboarding, connectionLog
+        case settings, serverPicker, publicRelays, setupGuide, onboarding, connectionLog, checkConnection
         public var id: String { rawValue }
     }
     @Published public var activeSheet: Sheet?
@@ -160,7 +193,7 @@ public final class VPNViewModel: ObservableObject {
     /// in Info.plist), so its screens offer the proxy instead of Connect.
     public let proxyOnly = Bundle.main.object(forInfoDictionaryKey: "SweepProxyOnly") as? String == "YES"
 
-    @Published public private(set) var systemProxyEnabled = false
+    @Published public internal(set) var systemProxyEnabled = false
     @Published public private(set) var systemProxyError: String?
     /// Set while WARP is still starting and the whole Mac is meant to follow it.
     private var armSystemProxyWhenReady = false
@@ -174,6 +207,10 @@ public final class VPNViewModel: ObservableObject {
         guard on else {
             armSystemProxyWhenReady = false
             applySystemProxy(false)
+            // Dismissing the password prompt leaves the system proxy set. The
+            // listener behind it has to stay up then: taking it down anyway
+            // pointed every app on the Mac at a closed port.
+            guard !systemProxyEnabled else { return }
             setLocalProxy(enabled: false)
             setWarp(enabled: false)
             return
@@ -201,6 +238,50 @@ public final class VPNViewModel: ObservableObject {
             systemProxyEnabled = SystemProxy.isEnabled(port: options.localProxyPort)
             systemProxyError = error.localizedDescription
         }
+        watchSystemProxy(systemProxyEnabled)
+    }
+
+    private var proxyPathMonitor: NWPathMonitor?
+    private var systemProxyDrifted = false
+    static let proxyDriftMessage = "The network changed and this Mac's proxy setting no longer points at Sweep, so apps are not going through WARP. Disconnect and connect again."
+
+    /// `systemProxyEnabled` records what we set, not what is in force. The
+    /// setting belongs to a network service, so a service that did not exist
+    /// when we set it (a new adapter, a tether) or a change made in System
+    /// Settings leaves apps going out directly under a "Connected" headline.
+    /// Ask the system what it hands apps whenever the network path changes.
+    private func watchSystemProxy(_ on: Bool) {
+        proxyPathMonitor?.cancel()
+        proxyPathMonitor = nil
+        noteSystemProxy(inForce: true)
+        guard on else { return }
+        let port = options.localProxyPort
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { [weak self] path in
+            // Offline has no primary service and so no proxy to read.
+            guard path.status == .satisfied else { return }
+            // configd settles the new primary service a moment after the path.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 2) {
+                let inForce = SystemProxy.isEffective(port: port)
+                Task { @MainActor in self?.noteSystemProxy(inForce: inForce) }
+            }
+        }
+        monitor.start(queue: .global())
+        proxyPathMonitor = monitor
+    }
+
+    /// Only the message changes. `systemProxyEnabled` stays as it was, so
+    /// Disconnect and quitting still undo the setting on every service.
+    func noteSystemProxy(inForce: Bool) {
+        if inForce {
+            if systemProxyDrifted { systemProxyDrifted = false; systemProxyError = nil }
+            return
+        }
+        guard systemProxyEnabled, !systemProxyDrifted else { return }
+        systemProxyDrifted = true
+        systemProxyError = Self.proxyDriftMessage
+        EventLog.shared.record(phase: "systemProxy", level: .error, kind: "drifted",
+                               detail: "the effective proxy is no longer ours")
     }
 
     /// Leaving the system pointed at a proxy that died with the app would take
@@ -213,8 +294,11 @@ public final class VPNViewModel: ObservableObject {
     // MARK: Updates
 
     public enum UpdateState: Equatable, Sendable {
-        case idle, checking, downloading, failed(String)
+        case idle, checking, downloading, installing, failed(String)
     }
+
+    /// What the last update did, shown once after the relaunch.
+    @Published public var updateNotice: String?
 
     @Published public private(set) var availableUpdate: UpdateChecker.Update?
     @Published public private(set) var updateState: UpdateState = .idle
@@ -225,7 +309,7 @@ public final class VPNViewModel: ObservableObject {
     /// being offline, up to date or snoozed all look the same to the user.
     /// `force` is the Settings button, which ignores an outstanding "Later".
     public func checkForUpdates(force: Bool = false) {
-        guard updateState != .checking, updateState != .downloading else { return }
+        guard updateState != .checking, updateState != .downloading, updateState != .installing else { return }
         updateState = .checking
         let checker = UpdateChecker()
         Task { @MainActor in
@@ -235,23 +319,40 @@ public final class VPNViewModel: ObservableObject {
         }
     }
 
-    /// Download, verify against the published SHA-256, and open the DMG. The
-    /// app does not replace itself: swapping a signed bundle out from under a
-    /// live tunnel is the one thing here that could leave the Mac unroutable.
+    /// Download, verify against the published SHA-256, then replace this app
+    /// and relaunch. The swap happens only after a normal quit, so the system
+    /// proxy and gaming-mode routes are already undone when the bundle moves.
+    /// Builds with network extensions, and copies that cannot write their own
+    /// folder, get the mounted DMG instead.
     public func installUpdate() {
-        guard let update = availableUpdate, updateState != .downloading else { return }
+        guard let update = availableUpdate, updateState != .downloading, updateState != .installing else { return }
         updateState = .downloading
         let checker = UpdateChecker()
+        let replaceInPlace = proxyOnly
         Task { @MainActor in
             do {
                 let dmg = try await checker.download(update)
+                self.updateState = .installing
                 // hdiutil and codesign take seconds; keep them off the main thread.
-                try await Task.detached { try checker.reveal(dmg) }.value
-                self.updateState = .idle
+                let staged = try await Task.detached { () -> URL? in
+                    if replaceInPlace, let staged = try checker.stage(dmg) { return staged }
+                    try checker.reveal(dmg)
+                    return nil
+                }.value
+                if let staged {
+                    try UpdateChecker.swapAfterExit(staged: staged, version: update.version)
+                    NSApp.terminate(nil)
+                    return
+                }
+                // This copy cannot replace itself (it runs from a folder it may
+                // not write, or straight from a download), so say what is left.
+                self.updateState = .failed("This copy of Sweep VPN cannot replace itself here. The new version is open in Finder: drag it to Applications.")
             } catch UpdateChecker.UpdateError.digestMismatch {
                 self.updateState = .failed("The downloaded update did not match its published checksum, so it was discarded.")
+            } catch UpdateChecker.UpdateError.noSpace {
+                self.updateState = .failed("Not enough free disk space to install the update.")
             } catch UpdateChecker.UpdateError.untrustedSignature {
-                self.updateState = .failed("The downloaded app is not signed by Sweep's developer, so it was not opened.")
+                self.updateState = .failed("The downloaded app is not signed by Sweep's developer, so it was not installed.")
             } catch {
                 self.updateState = .failed("Could not download the update: \(error.localizedDescription)")
             }
@@ -265,15 +366,16 @@ public final class VPNViewModel: ObservableObject {
 
     // MARK: Gaming mode
 
-    @Published public internal(set) var gameState: GameModeController.State = .stopped
-    @Published public var gameDisguise: GameModeController.Disguise = .standby
+    @Published public internal(set) var gameState: GameModeController.State = .stopped {
+        didSet { gameStateChanged() }
+    }
     private var game: GameModeController?
 
     public var gameStatusText: String? {
         switch gameState {
         case .stopped:  return nil
         case .starting: return "Gaming mode starting - this needs your admin password"
-        case .running:  return "Gaming mode on: the whole Mac, games included, goes through WARP"
+        case .running:  return "Gaming mode on: this Mac's IPv4 internet traffic, games included, goes through WARP"
         case .failed(let why): return why
         }
     }
@@ -292,6 +394,15 @@ public final class VPNViewModel: ObservableObject {
 
         armSystemProxyWhenReady = false
         applySystemProxy(false)
+        connectedSince = nil
+        usage = UsageMeter()
+        dropWatch = DropWatch()
+        // Same reason as in setEverythingThroughWarp: never pull the listener
+        // out from under a system proxy setting that could not be undone.
+        guard !systemProxyEnabled else {
+            gameState = .failed("The system proxy is still on, so gaming mode was not started. Disconnect first.")
+            return
+        }
         setLocalProxy(enabled: false)
         if options.warpEnabled { setWarp(enabled: false) }
 
@@ -300,10 +411,100 @@ public final class VPNViewModel: ObservableObject {
             return
         }
         game = controller
-        let disguise = gameDisguise
-        controller.start(disguise: disguise) { [weak self] st in
+        controller.start { [weak self] st in
             Task { @MainActor in self?.gameState = st }
         }
+    }
+
+    // MARK: One Connect button
+
+    private var gamingActive: Bool { gameState == .starting || gameState == .running }
+    private var proxyRouteActive: Bool {
+        systemProxyEnabled || (armSystemProxyWhenReady && !warpState.isFailed)
+    }
+
+    /// Something is up or coming up. A failed start is not: the button has to
+    /// read "Connect" again so pressing it retries.
+    public var connectionActive: Bool { gamingActive || proxyRouteActive }
+
+    /// True once traffic is actually being carried, as opposed to starting.
+    public var connectionEstablished: Bool { gameState == .running || systemProxyEnabled }
+
+    /// Which mode the current (or last attempted) connection used.
+    public var connectionIsGaming: Bool { gameState != .stopped }
+
+    public func toggleConnection() {
+        didConnectOnOpen = true
+        if connectionActive {
+            if game != nil { setGameMode(enabled: false) }
+            if systemProxyEnabled || armSystemProxyWhenReady { setEverythingThroughWarp(false) }
+        } else {
+            // Gaming mode is the only way to connect; the system-proxy route
+            // is no longer offered from the home screen.
+            systemProxyError = nil
+            setGameMode(enabled: true)
+        }
+    }
+
+    /// Called once the window is up.
+    public func connectOnOpen() {
+        guard proxyOnly, shouldConnectOnOpen(enabled: connectOnOpenEnabled, registered: warpRegistered,
+                                             active: connectionActive, done: didConnectOnOpen) else {
+            didConnectOnOpen = true
+            return
+        }
+        toggleConnection()   // not active, so this connects
+    }
+
+    // MARK: Session (time, data, drop alert)
+
+    private func gameStateChanged() {
+        switch gameState {
+        case .running:
+            if connectedSince == nil { connectedSince = Date() }
+            sampleUsage()
+        case .failed:
+            connectedSince = nil
+        case .stopped:
+            connectedSince = nil
+            sessionTask?.cancel()
+            sessionTask = nil
+            return
+        case .starting:
+            break
+        }
+        guard sessionTask == nil else { return }
+        sessionTask = Task { [weak self] in
+            var last = Date()
+            let check = ConnectionCheck()
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(15)) } catch { return }
+                guard let self else { return }
+                self.sampleUsage()
+                guard self.dropAlertEnabled else { last = Date(); continue }
+                // "Running" alone is not proof: the state stays put while usque
+                // restarts or reconnects, so ask what actually gets through.
+                var up = false
+                if self.gameState == .running { up = await check.trace()?.warp == true }
+                guard !Task.isCancelled else { return }
+                let now = Date()
+                if self.dropWatch.observe(up: up, elapsed: now.timeIntervalSince(last)) {
+                    DropNotifier.shared.post()
+                }
+                last = now
+            }
+        }
+    }
+
+    private func sampleUsage() {
+        guard gameState == .running, let c = TunnelCounters.read() else { return }
+        usage.add(interface: c.interface, received: c.received, sent: c.sent)
+    }
+
+    /// Nil when not connected.
+    func sessionSummary() -> String? {
+        sampleUsage()
+        return SessionSummary.text(since: connectedSince, now: Date(), bytes: usage.total > 0 ? usage.total : nil)
     }
 
     /// Gaming mode owns the routing table; leaving it set after the app quits
@@ -417,7 +618,9 @@ public final class VPNViewModel: ObservableObject {
     // name so the home panel and setup guide are shared; here it means "this
     // device is routed through WARP".
 
-    @Published public internal(set) var warpState: WarpController.State = .stopped
+    @Published public internal(set) var warpState: WarpController.State = .stopped {
+        didSet { warpStateChanged(from: oldValue) }
+    }
     private lazy var warp = WarpController(sni: options.warpSNI)
 
     @Published public internal(set) var warpRegistered = WarpRegistration.isRegistered()
@@ -439,15 +642,6 @@ public final class VPNViewModel: ObservableObject {
         }
     }
 
-    public var warpStatusText: String? {
-        switch warpState {
-        case .stopped: return nil
-        case .starting: return "Connecting to WARP… (SNI \(options.warpSNI))"
-        case .running: return "All traffic goes through Cloudflare WARP (SNI \(options.warpSNI))"
-        case .failed(let why): return why
-        }
-    }
-
     /// The iOS app ships as the WARP build (SweepProxyOnly in Info.plist).
     public let proxyOnly = Bundle.main.object(forInfoDictionaryKey: "SweepProxyOnly") as? String == "YES"
 
@@ -456,23 +650,39 @@ public final class VPNViewModel: ObservableObject {
 
     public func setEverythingThroughWarp(_ on: Bool) { setWarp(enabled: on) }
 
-    /// Gaming mode on iOS is only about flow rotation.
-    ///
-    /// The packet tunnel already carries every packet, UDP included, so games
-    /// work in the ordinary mode; the warm standby is always on. Rotation is
-    /// the one extra step, and it stays opt-in because the swap can briefly
-    /// stall new connections.
-    @Published public var gameModeEnabled = false {
-        didSet {
-            guard gameModeEnabled != oldValue else { return }
-            if options.warpEnabled { setWarp(enabled: true) }   // restart with the new setting
-        }
+    // What the home screen's one button needs, under the Mac's names.
+    public var connectionActive: Bool { systemProxyEnabled }
+    public var connectionEstablished: Bool { warpState == .running }
+    public func toggleConnection() {
+        didConnectOnOpen = true
+        setEverythingThroughWarp(!connectionActive)
     }
 
-    public var gameStatusText: String? {
-        gameModeEnabled
-            ? "Flows are retired before the network can drop them. New connections may pause briefly."
-            : nil
+    /// Called once per launch, in the foreground.
+    public func connectOnOpen() async {
+        let wanted = proxyOnly && shouldConnectOnOpen(enabled: connectOnOpenEnabled, registered: warpRegistered,
+                                                      active: connectionActive, done: didConnectOnOpen)
+        didConnectOnOpen = true
+        // The tunnel outlives the app, so ask the system before touching it.
+        guard wanted, await WarpController.tunnelIsIdle(), !connectionActive else { return }
+        setWarp(enabled: true)
+    }
+
+    private func warpStateChanged(from old: WarpController.State) {
+        guard warpState != old else { return }
+        if warpState == .running {
+            Task { @MainActor in self.connectedSince = await WarpController.connectedDate() }
+        } else {
+            connectedSince = nil
+        }
+        // The Home Screen widget and the Control Center button show this state.
+        WidgetCenter.shared.reloadAllTimelines()
+        if #available(iOS 18.0, *) { ControlCenter.shared.reloadAllControls() }
+    }
+
+    /// Nil when not connected. Time only: the tunnel's counters are not the app's to read.
+    func sessionSummary() -> String? {
+        SessionSummary.text(since: connectedSince, now: Date(), bytes: nil)
     }
 
     public func setWarp(enabled: Bool) {
@@ -482,7 +692,9 @@ public final class VPNViewModel: ObservableObject {
         options = o
         guard enabled else { warp.stop(); return }
         if warp.sni != options.warpSNI { warp = WarpController(sni: options.warpSNI) }
-        warp.flowTTLSeconds = gameModeEnabled ? 90 : 0   // see GameModeController.Disguise.flowTTL
+        // Always the gaming transport: WireGuard where the network allows, so a
+        // change of network path does not reset the connections inside it.
+        warp.gaming = true
         warp.start { [weak self] st in Task { @MainActor in self?.warpState = st } }
     }
 
@@ -583,6 +795,15 @@ public final class VPNViewModel: ObservableObject {
         #if os(macOS)
         // Quiet unless there is something to offer, and snoozed for a day by
         // "Later". The repeat is for the Macs that stay logged in for weeks.
+        if updateTimer == nil {
+            switch UpdateChecker().finishPendingUpdate() {
+            case .updated(let version)?:
+                updateNotice = "Updated to version \(version)."
+            case .failed(let version, let reason)?:
+                updateNotice = "Version \(version) was not installed. \(reason)"
+            case nil: break
+            }
+        }
         checkForUpdates()
         if updateTimer == nil {
             updateTimer = Timer.scheduledTimer(withTimeInterval: UpdateChecker.snoozeInterval,
@@ -638,9 +859,19 @@ public final class VPNViewModel: ObservableObject {
         // main actor stuttered the UI once the journal grew to a few MB.
         let log = self.log
         logTask = Task.detached { [weak self] in
+            var lastSize: Int?
             while !Task.isCancelled {
-                let entries = log.entries()
-                await MainActor.run { self?.logEntries = entries }
+                // An unchanged journal is not decoded again: with the log
+                // screen left open that was a few MB of JSON every second.
+                log.flush()
+                let size = log.fileURL.flatMap {
+                    try? FileManager.default.attributesOfItem(atPath: $0.path)[.size] as? Int
+                }
+                if size == nil || size != lastSize {
+                    lastSize = size
+                    let entries = log.entries()
+                    await MainActor.run { self?.logEntries = entries }
+                }
                 try? await Task.sleep(for: .seconds(1))
             }
         }
@@ -1259,13 +1490,6 @@ public final class VPNViewModel: ObservableObject {
     public func setShowAccountOnlyServers(_ show: Bool) {
         showAccountOnlyServers = show
         rebuildList()
-    }
-
-    public func exportDiagnostics() async -> String {
-        guard case .diagnostics(let events)? = try? await configurator.send(.exportDiagnostics) else {
-            return "No diagnostics available."
-        }
-        return events.map { "\($0.at) \($0.kind) \($0.detail)" }.joined(separator: "\n")
     }
 
     private func openSystemSettings() {

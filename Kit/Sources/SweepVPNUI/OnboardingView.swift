@@ -30,7 +30,7 @@ public struct OnboardingView: View {
             VStack(spacing: 12) {
                 Image(systemName: "lock.shield.fill")
                     .font(.system(size: 48, weight: .medium))
-                    .foregroundStyle(.green)
+                    .foregroundStyle(Midnight.good)
                 Text("Sweep VPN").font(.title.weight(.semibold))
                 Text("No account, no logs, no third-party SDKs.")
                     .font(.subheadline).foregroundStyle(.secondary)
@@ -47,7 +47,7 @@ public struct OnboardingView: View {
                       "On iOS, some traffic to Apple's own services can leave outside the tunnel. No app can change that.")
             }
             .padding(20)
-            .background(.ultraThinMaterial, in: .rect(cornerRadius: 20, style: .continuous))
+            .background(Midnight.panel, in: .rect(cornerRadius: 20, style: .continuous))
 
             Spacer(minLength: 0)
 
@@ -77,7 +77,7 @@ public struct OnboardingView: View {
 }
 
 /// Step-by-step WARP setup for someone who has never opened a terminal. Every
-/// value the proxy needs is entered here; nothing has to be edited in code.
+/// value WARP needs is entered here; nothing has to be edited in code.
 struct WarpSetupGuide: View {
     @ObservedObject var model: VPNViewModel
     let close: () -> Void
@@ -86,7 +86,6 @@ struct WarpSetupGuide: View {
     @State private var showExtras = false
     @State private var licenseKey = ""
     @State private var teamToken = ""
-    @State private var showWorker = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -94,30 +93,27 @@ struct WarpSetupGuide: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     step(1, "What you need", done: true) {
-                        Text("Nothing to buy and no account to create. Sweep's proxy runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.")
+                        Text("Nothing to buy and no account to create. Sweep runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.")
                     }
                     step(2, "Register this \(DeviceNoun.current) with WARP", done: model.warpRegistered) {
                         registration
                     }
                     #if os(iOS)
-                    step(3, "Turn WARP on", done: false) {
+                    step(3, "Connect", done: false) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Tap **Route this \(DeviceNoun.current) through WARP** on the main screen. The first time, iOS asks to add a VPN configuration: choose **Allow**.")
+                            Text("Tap the power button on the main screen. The first time, iOS asks to add a VPN configuration: choose **Allow**.")
+                            Text("Game connections stay up when the network changes path.")
                             Text("Every app then goes through Cloudflare WARP inside HTTPS that names an ordinary site. It keeps running after you close Sweep.")
                                 .foregroundStyle(.secondary)
                         }
                     }
                     #else
-                    step(3, "Turn the proxy on", done: false) {
+                    step(3, "Connect", done: false) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("**Whole Mac:** click the gear ⚙︎ on the main screen ▸ **Tor and proxy** ▸ turn on **Route this whole Mac through WARP**. macOS asks for your password once to change the proxy setting.")
-                            Text("**One app only:** in the same place turn on **WARP** and **Local proxy**, then set that app's SOCKS5 proxy to `127.0.0.1` port `\(String(model.options.localProxyPort))`.")
-                            Text("Turn it off before you quit. Sweep also undoes it when it quits.")
+                            Text("Press the power button on the main screen. macOS asks for your admin password, because every app and game goes through WARP.")
+                            Text("Sweep undoes the network change when you disconnect or quit.")
                                 .foregroundStyle(.secondary)
                         }
-                    }
-                    step(4, "Optional: your own relay Worker", done: false) {
-                        worker
                     }
                     #endif
                 }
@@ -145,7 +141,7 @@ struct WarpSetupGuide: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 6) {
             Image(systemName: "lock.shield.fill")
-                .font(.system(size: 36, weight: .medium)).foregroundStyle(.green)
+                .font(.system(size: 36, weight: .medium)).foregroundStyle(Midnight.good)
             Text("Set up Sweep VPN").font(.title2.weight(.semibold))
             Text("About a minute, and only once. Follow the steps in order.")
                 .font(.subheadline).foregroundStyle(.secondary)
@@ -156,8 +152,8 @@ struct WarpSetupGuide: View {
     private var registration: some View {
         VStack(alignment: .leading, spacing: 10) {
             if model.warpRegistered {
-                Label("Registered. The proxy is ready to use.", systemImage: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+                Label("Registered. You can connect now.", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(Midnight.good)
                 // A key that failed on the first try can still be added later.
                 DisclosureGroup("Add a WARP+ license key (optional)", isExpanded: $showExtras) {
                     VStack(alignment: .leading, spacing: 8) {
@@ -213,39 +209,21 @@ struct WarpSetupGuide: View {
             }
             if let error = model.warpSetupError {
                 Label(error, systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Midnight.danger)
                     .textSelection(.enabled)
             }
         }
     }
 
-    #if os(macOS)
-    private var worker: some View {
-        DisclosureGroup("Only needed for the Connect (VPN) button, not the proxy", isExpanded: $showWorker) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("If your network blocks VPNs, the Connect button can carry its traffic through a Cloudflare Worker you own. Deploy one with `Tools/worker-tunnel/deploy.sh` (needs a free Cloudflare account) and paste the URL and token it prints.")
-                    .foregroundStyle(.secondary)
-                TextField("https://sweep-relay-mirror.<you>.workers.dev", text: $model.workerURLText)
-                    .textFieldStyle(.roundedBorder)
-                SecureField("Worker token", text: $model.workerToken)
-                    .textFieldStyle(.roundedBorder)
-                Button("Save Worker") { model.saveWorkerSettings() }
-            }
-            .padding(.top, 6)
-        }
-        .onAppear { model.loadWorkerSettings() }
-    }
-    #endif
-
     private func step<Content: View>(_ number: Int, _ title: String, done: Bool,
                                      @ViewBuilder content: () -> Content) -> some View {
         HStack(alignment: .top, spacing: 12) {
             ZStack {
-                Circle().fill(done ? Color.green : Color.accentColor.opacity(0.15))
+                Circle().fill(done ? Midnight.good : Midnight.accent.opacity(0.18))
                 if done {
                     Image(systemName: "checkmark").font(.caption.weight(.bold)).foregroundStyle(.white)
                 } else {
-                    Text("\(number)").font(.caption.weight(.bold)).foregroundStyle(Color.accentColor)
+                    Text("\(number)").font(.caption.weight(.bold)).foregroundStyle(Midnight.accent)
                 }
             }
             .frame(width: 24, height: 24)
@@ -257,6 +235,6 @@ struct WarpSetupGuide: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 12, style: .continuous))
+        .midnightCard(radius: 14)
     }
 }

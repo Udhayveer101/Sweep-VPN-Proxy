@@ -155,6 +155,11 @@ public enum LoginItem {
         SMAppService.mainApp.status == .enabled
     }
 
+    /// Registered, but macOS is waiting for the user to allow it.
+    public static var needsApproval: Bool {
+        SMAppService.mainApp.status == .requiresApproval
+    }
+
     public static func setEnabled(_ enabled: Bool) throws {
         if enabled {
             try SMAppService.mainApp.register()

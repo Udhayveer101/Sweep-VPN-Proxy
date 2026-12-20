@@ -20,8 +20,13 @@ struct SweepVPNApp: App {
             .task { await refreshConfiguration() }
             .onAppear { model.onAppear(); model.attachWarp() }
             .onDisappear { model.onDisappear() }
+            // Not in a background launch (a widget or Control Center tap).
+            .task { if UIApplication.shared.applicationState != .background { await model.connectOnOpen() } }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await refreshConfiguration() } }
+                guard phase == .active else { return }
+                // Picks up a change made from the widget; keeps a failure on screen.
+                if !model.warpState.isFailed { model.attachWarp() }
+                Task { await model.connectOnOpen(); await refreshConfiguration() }
             }
         }
     }

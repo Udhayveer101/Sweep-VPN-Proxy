@@ -29,9 +29,14 @@ type Warp struct {
 	// long-lived TCP flows never reaches it. Empty or "0" disables rotation;
 	// it is opt-in because the swap can briefly stall new connections.
 	FlowTTL string
-	Port             int
-	OnState          func(State, string)
-	Log              io.Writer
+	// WG is gaming mode's WireGuard registration (wg-warp.json). When set, the
+	// tunnel is carried over WireGuard, which survives the change of public
+	// address that ends every MASQUE session (gamemode.sh has the numbers).
+	// Empty means MASQUE only.
+	WG      string
+	Port    int
+	OnState func(State, string)
+	Log     io.Writer
 
 	mu          sync.Mutex
 	cmd         *exec.Cmd
@@ -43,7 +48,9 @@ type Warp struct {
 	lastError   string
 	recovery    *time.Timer // armed by a session fault, disarmed by a reconnect
 	recoveryGen uint64      // which arming a firing timer belongs to
+	restarting  bool        // an expired deadline is waiting out its backoff
 	streak      int         // consecutive wedge restarts, for the backoff
+	wgDown      bool        // WireGuard failed this session: MASQUE until the mode is set again
 	streakAt    time.Time
 
 	seq     uint64 // orders state callbacks, which run off the lock
@@ -67,16 +74,24 @@ func (s State) String() string {
 var (
 	recoveryGrace = 15 * time.Second
 	restartFloor  = 20 * time.Second
-	stallTimeout = 30 * time.Second
-	respawnDelay = 2 * time.Second
-	exitWindow   = 2 * time.Minute
-	exitBurst    = 5
+	stallTimeout  = 30 * time.Second
+	respawnDelay  = 2 * time.Second
+	exitWindow    = 2 * time.Minute
+	exitBurst     = 5
 )
 
 // Args mirrors WarpController.arguments; the comments there record why each
 // flag exists (measured on this ISP, 2026-09-12..14).
 func (w *Warp) Args() []string {
-	common := []string{"-s", w.SNI, "--http2", "--always-reconnect", "-k", "5s"}
+	// -P 8443: the firewall proxies every tcp/443 flow (WarpController.masquePort).
+	common := []string{"-s", w.SNI, "--http2", "-P", "8443", "--always-reconnect", "-k", "5s"}
+
+	if w.viaWireGuard() {
+		// wgtun's own defaults are the measured ones (UDP 2408, 4 junk
+		// packets, 5s keepalive, 8s to the first handshake). It exits with
+		// status 3 when no handshake gets through, and launch falls back.
+		return []string{"-c", w.Config, "wgtun", "--identity", w.WG}
+	}
 
 	if !w.Game {
 		// socks/http-proxy resolve in-process, so they take the resolver flags.
@@ -99,12 +114,29 @@ func (w *Warp) Args() []string {
 	// 11 of 26 promotions already dead (docs/measurements-2026-09-20.md).
 	// Rotation is the one case that needs a warm session, because there the
 	// promotion is planned rather than a response to a kill.
+	// --hop-probe: reconnect when the second hop changes, instead of 8s later
+	// when the PING times out (gamemode.sh records the measurements).
+	// On Windows the probe asks the system (wgtun-windows.patch), since there
+	// is no unprivileged ICMP socket.
 	args := append([]string{"-c", w.Config, "nativetun"}, common...)
-	args = append(args, "-S")
+	args = append(args, "-S", "--hop-probe", "250ms")
 	if w.FlowTTL != "" && w.FlowTTL != "0" {
 		args = append(args, "--hot-standby", "--flow-ttl", w.FlowTTL)
 	}
 	return args
+}
+
+// viaWireGuard (mu held, or before Start): the next launch is wgtun.
+func (w *Warp) viaWireGuard() bool { return w.Game && w.WG != "" && !w.wgDown }
+
+// Transport names what carries gaming mode's tunnel right now, for the status line.
+func (w *Warp) Transport() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.viaWireGuard() {
+		return "WireGuard"
+	}
+	return "MASQUE"
 }
 
 type logEvent int
@@ -140,7 +172,8 @@ func classify(line string) logEvent {
 	case strings.Contains(line, "proxy listening on"),
 		strings.Contains(line, "Created TUN device"):
 		return evListening
-	case strings.Contains(line, "Connected to MASQUE server"):
+	case strings.Contains(line, "Connected to MASQUE server"),
+		strings.Contains(line, "Connected to WARP over WireGuard"):
 		return evConnected
 	case strings.Contains(line, "Tunnel connection lost"):
 		return evLost
@@ -169,6 +202,9 @@ func (w *Warp) setState(s State, msg string) {
 		return
 	}
 	w.state = s
+	if s == Failed {
+		w.logf("warp failed: %s", msg)
+	}
 	cb := w.OnState
 	if cb == nil {
 		return
@@ -205,9 +241,9 @@ func (w *Warp) Start() {
 // SetMode switches between the loopback proxy and gaming mode's TUN device.
 // Takes effect at the next launch; Args reads these under mu from the respawn
 // timer, so they must not be written without it.
-func (w *Warp) SetMode(game bool, flowTTL, sni string) {
+func (w *Warp) SetMode(game bool, flowTTL, sni, wg string) {
 	w.mu.Lock()
-	w.Game, w.FlowTTL = game, flowTTL
+	w.Game, w.FlowTTL, w.WG, w.wgDown = game, flowTTL, wg, false
 	if sni != "" {
 		w.SNI = sni
 	}
@@ -241,6 +277,7 @@ func kill(c *exec.Cmd, done chan struct{}) {
 
 // launch must be called with mu held.
 func (w *Warp) launch() {
+	w.restarting = false
 	if _, err := os.Stat(w.Config); err != nil {
 		w.setState(Failed, "WARP is not set up yet. Choose \"Set up WARP…\" first.")
 		return
@@ -249,6 +286,7 @@ func (w *Warp) launch() {
 		w.recovery.Stop()
 		w.recovery = nil
 	}
+	wg := w.viaWireGuard()
 	c := exec.Command(w.Exe, w.Args()...)
 	pr, pw := io.Pipe()
 	c.Stdout, c.Stderr = pw, pw
@@ -262,7 +300,11 @@ func (w *Warp) launch() {
 	w.cmd, w.done = c, done
 	w.lastError = ""
 	w.setState(Starting, "")
-	w.logf("warp starting: sni=%s port=%d pid=%d", w.SNI, w.Port, c.Process.Pid)
+	if wg {
+		w.logf("warp starting over WireGuard: pid=%d", c.Process.Pid)
+	} else {
+		w.logf("warp starting: sni=%s port=%d pid=%d", w.SNI, w.Port, c.Process.Pid)
+	}
 
 	go func() {
 		s := bufio.NewScanner(pr)
@@ -274,6 +316,9 @@ func (w *Warp) launch() {
 		time.Sleep(stallTimeout)
 		w.mu.Lock()
 		stalled := w.cmd == c && w.state == Starting
+		if stalled && wg {
+			w.wgDown = true
+		}
 		w.mu.Unlock()
 		if stalled {
 			w.logf("warp stalled: no listener after %s", stallTimeout)
@@ -290,6 +335,18 @@ func (w *Warp) launch() {
 			return // restart() or Stop() already took over
 		}
 		w.cmd = nil
+		if wg {
+			// wgtun exits when no handshake gets through at start (another
+			// network, or a firewall that has learned this), and does not
+			// exit once it is up, so anything else was a crash. Either way
+			// MASQUE is the transport that always starts. Not counted as a
+			// crash: it is the fallback working.
+			w.wgDown = true
+			w.logf("warp: WireGuard ended (%v); continuing over MASQUE", err)
+			w.setState(Starting, "")
+			w.launch()
+			return
+		}
 		now := time.Now()
 		w.exits = append(prune(w.exits, now, exitWindow), now)
 		w.logf("warp exited unexpectedly: %v (%s)", err, w.lastError)
@@ -358,7 +415,7 @@ func (w *Warp) ingest(c *exec.Cmd, line string) {
 // server" line disarms it, and only an expired deadline restarts usque.
 // Returns true if this call armed the deadline.
 func (w *Warp) noteFailure(line string, now time.Time) bool {
-	if w.cmd == nil || w.recovery != nil || now.Sub(w.lastRestart) < restartFloor {
+	if w.cmd == nil || w.recovery != nil || w.restarting || now.Sub(w.lastRestart) < restartFloor {
 		return false
 	}
 	c, grace := w.cmd, recoveryGrace
@@ -373,6 +430,11 @@ func (w *Warp) noteRecovered() {
 	if w.recovery != nil {
 		w.recovery.Stop()
 		w.recovery = nil
+		w.logf("warp reconnected by itself; no restart")
+	}
+	if w.restarting {
+		// As WarpController: a restart already scheduled is not called off.
+		w.logf("warp reconnected during the restart wait; restarting anyway")
 	}
 	w.streak = 0
 }
@@ -384,6 +446,7 @@ func (w *Warp) recoveryExpired(gen uint64, c *exec.Cmd, line string, grace time.
 		return // disarmed, replaced, or stopped since it was armed
 	}
 	w.recovery = nil
+	w.restarting = true // until the next launch
 	now := time.Now()
 	w.lastRestart = now
 	if now.Sub(w.streakAt) > 10*time.Minute {

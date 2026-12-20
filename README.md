@@ -16,8 +16,8 @@ belonging to whoever published it.
 **Download a build** — see [Releases](../../releases). Open the DMG, drag
 Sweep VPN to Applications, open it and follow the setup guide. Apple silicon,
 macOS 14+. Signed with Developer ID and notarized, so it opens normally. The
-download is the proxy build (Cloudflare WARP for the whole Mac or one app, Tor,
-local proxy); the VPN Connect button needs a source build for now.
+download routes the whole Mac through Cloudflare WARP with one button; the
+screens for your own VPN server are not in it.
 
 Maintainers publish with `make release VERSION=x.y.z` (uses the `sweep-notary`
 notarytool profile), then `gh release create vx.y.z build/release/SweepVPN-x.y.z.dmg*`.
@@ -29,16 +29,15 @@ notarytool profile), then `gh release create vx.y.z build/release/SweepVPN-x.y.z
 
 Download `SweepVPN-<version>-windows-x64.exe` from [Releases](../../releases)
 (tags `windows-v*`) and run it — see `Windows/RELEASE_NOTES.md`. A tray app
-running the same patched usque WARP tunnel, routing Windows through it via the
-per-user system proxy. Build: `Windows/build.sh <version>` (Go, cross-compiles
+running the same patched usque WARP tunnel, routing the whole PC through it
+(Windows asks for administrator rights when you connect). Build: `Windows/build.sh <version>` (Go, cross-compiles
 from macOS). CI (`.github/workflows/windows-release.yml`) tests it end to end on
 Windows and publishes on a `windows-v*` tag.
 
 ### iPhone and iPad
 
 `make ios-ipa` builds `build/ios/SweepVPN-<version>.ipa`: Cloudflare WARP for
-the whole device, the same tunnel, SNI disguise and setup guide as the Mac
-build, running as a packet-tunnel extension (iOS 17+).
+the whole device, the same tunnel and setup guide as the Mac build, running as a packet-tunnel extension (iOS 17+).
 
 The IPA is unsigned. iOS only grants the packet-tunnel entitlement to paid
 Apple Developer Program teams, so a free Apple ID (AltStore, SideStore,
@@ -49,7 +48,20 @@ paid team — re-sign the IPA, or open the project in Xcode, set your team in
 `project.yml` and the entitlements to ones your team owns.
 
 On the device: open Sweep, accept Cloudflare's terms and tap **Register**, then
-**Route this iPhone through WARP** and allow the VPN configuration.
+tap the power button and allow the VPN configuration.
+
+A Home Screen widget and, on iOS 18, a Control Center button connect and
+disconnect without opening the app. They use the VPN profile the app saved, so
+connect once from the app first.
+
+### In the app
+
+- **Check connection**: whether you are protected, from which country, a speed
+  test, how long you have been connected and (Mac, Windows) how much data.
+- **Connect on open** (off by default): connects as soon as the app starts.
+- **Alert me if the VPN drops** (off by default; Windows, and the Mac while
+  Sweep is open): one notification after about a minute down.
+- **Open at login** (Mac) and **Start with Windows**.
 
 Either way, read [First run](#first-run): out of the box the app has nowhere to
 connect to, and getting it somewhere is three or four steps.
@@ -249,14 +261,53 @@ and the simulator cannot host a NetworkExtension at all.
 The `.xcodeproj` is generated, not tracked — `make project` writes it from
 `project.yml` plus your local config.
 
+## What the proxy build does and does not protect
+
+The released macOS and Windows apps run
+[usque](https://github.com/Diniboy1123/usque) (Cloudflare WARP over MASQUE, or
+WireGuard where it is registered) in one mode only, gaming mode: a TUN device
+and a split default route, which needs admin rights. It carries IPv4 internet
+traffic from every app, UDP included.
+
+| | Gaming mode (the only mode) |
+|---|---|
+| Not carried | Private ranges `10/8` and `192.168/16`, multicast, the tunnel endpoints, hosts in `direct-hosts` that answer directly (by default `mc.hypixel.net`), and IPv6 on a network that has it |
+| DNS | System resolver pinned to `1.1.1.1` (macOS); set on the tunnel adapter only (Windows) |
+| If the tunnel drops | macOS holds traffic in a blackhole until usque is back; Windows has no such hold, so when usque exits its adapter and routes go with it and traffic uses the physical link |
+
+Who can still see what:
+
+- **Cloudflare** terminates the tunnel and sees every destination, as any VPN
+  provider does. Content stays protected only by the application's own TLS.
+- **The local network and ISP** see that this device talks to a Cloudflare
+  endpoint, and everything in the "Not carried" row in full.
+- **Websites** see a Cloudflare address in the same country as you. WARP does
+  not let you pick an exit country and is not built to hide your location, and
+  on a network with IPv6 your real IPv6 address is not carried by the tunnel.
+
 ## What this does not collect
 
 No account, no telemetry, no crash reporting, no analytics SDK. The diagnostics
 ring buffer is scrubbed of IPs, domains and DNS names before anything reaches it
 and never leaves the device. Secrets live in the keychain
-(`AfterFirstUnlock`, `ThisDeviceOnly`, app-group scoped). The only network calls
-a build makes on its own are to the server you configured and, if you asked for
-public relays, to `vpngate.net` or the mirror you named.
+(`AfterFirstUnlock`, `ThisDeviceOnly`, app-group scoped).
+
+Network calls a build makes on its own:
+
+- **GitHub** (`api.github.com`, then the release asset host): the macOS and
+  Windows apps check this repository's releases at launch and once a day.
+- **Cloudflare**: WARP registration (`api.cloudflareclient.com`) when you press
+  Register, and the tunnel itself while connected.
+- **Cloudflare speed test** (`speed.cloudflare.com`): when you open **Check
+  connection** (about 1 KB, to see whether WARP is on) and when you press **Test
+  speed** (up to 35 MB). Nothing from either is stored. With **Alert me if the
+  VPN drops** on, the same 1 KB check also runs every 15 seconds while you are
+  connected.
+- **Gaming mode, at each start**: a DNS lookup of `mc.hypixel.net` (plus any
+  host in `direct-hosts`) through the network's resolver and `1.1.1.1`, and one
+  TCP connect to each answer, to decide whether it stays off the tunnel.
+- The server you configured and, if you asked for public relays, `vpngate.net`
+  or the mirror you named.
 
 ## License
 

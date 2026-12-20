@@ -10,6 +10,7 @@
 # Usage: Tools/soak.sh [minutes] [socks host:port]
 #   Tools/soak.sh 30              # normal mode, through the local proxy
 #   Tools/soak.sh 30 127.0.0.1:1081   # straight at usque, skipping LocalProxy
+#   Tools/soak.sh 30 direct           # gaming mode: no proxy, over the default route
 #
 # Run it once BEFORE a change and once after, on the same network in the same
 # hour, or the comparison means nothing.
@@ -22,6 +23,13 @@ PROXY="${2:-127.0.0.1:1080}"
 URL="${SOAK_URL:-https://proof.ovh.net/files/10Mb.dat}"
 JOURNAL="$HOME/Library/Group Containers/group.com.sweep.vpn/events.jsonl"
 [ -f "$JOURNAL" ] || JOURNAL="$HOME/Library/Application Support/SweepVPN/events.jsonl"
+VIA=(--socks5-hostname "$PROXY")
+if [ "$PROXY" = direct ]; then
+  VIA=()
+  # A soak that silently left the tunnel would measure the wrong thing.
+  IFACE=$(route -n get 200.1.1.1 | awk '/interface:/{print $2}')
+  case "$IFACE" in utun*) PROXY="direct via $IFACE" ;; *) echo "no tunnel: default route is $IFACE" >&2; exit 1 ;; esac
+fi
 OUT="${SOAK_OUT:-$(mktemp -d)/soak}"
 mkdir -p "$OUT"
 
@@ -42,7 +50,7 @@ while [ "$(date +%s)" -lt "$END" ]; do
   #
   # --max-time bounds a stall so one hang does not eat the whole window; the
   # failure itself is the datum we are here for.
-  read -r bytes speed secs <<<"$(curl -sS --socks5-hostname "$PROXY" --max-time 60 -o /dev/null \
+  read -r bytes speed secs <<<"$(curl -sS ${VIA[@]+"${VIA[@]}"} --max-time 60 -o /dev/null \
                 -w '%{size_download} %{speed_download} %{time_total}' "$URL" 2>"$OUT/last.err")"
   rc=$?
   t1=$(date +%s)
