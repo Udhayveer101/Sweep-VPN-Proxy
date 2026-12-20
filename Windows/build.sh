@@ -31,7 +31,12 @@ fi
 curl -fsSLo "$WORK/wintun.zip" https://www.wintun.net/builds/wintun-0.14.1.zip
 echo "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51  $WORK/wintun.zip" | \
   (shasum -a 256 -c - 2>/dev/null || sha256sum -c -)
-unzip -p "$WORK/wintun.zip" wintun/bin/amd64/wintun.dll > "$HERE/wintun.dll"
+# The Windows CI image has 7-Zip but no longer always has unzip.
+if command -v unzip >/dev/null; then
+  unzip -p "$WORK/wintun.zip" wintun/bin/amd64/wintun.dll > "$HERE/wintun.dll"
+else
+  7z e -so "$WORK/wintun.zip" wintun/bin/amd64/wintun.dll > "$HERE/wintun.dll"
+fi
 
 mkdir -p "$HERE/dist"
 OUT="$HERE/dist/SweepVPN-$VERSION-windows-x64.exe"
