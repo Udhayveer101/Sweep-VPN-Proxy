@@ -145,6 +145,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.mac
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/App.entitlements
         INFOPLIST_FILE: Apps/macOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: SweepIcon
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "2.8"
         CURRENT_PROJECT_VERSION: "25"
@@ -176,6 +177,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.mac
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/Direct.entitlements
         INFOPLIST_FILE: Apps/macOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: SweepIcon
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: YES
         SWEEP_PROXY_ONLY: YES
