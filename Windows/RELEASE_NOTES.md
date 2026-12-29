@@ -2,6 +2,9 @@ Sweep VPN for Windows 10/11 (64-bit). One file, no installer, no account.
 
 **Install:** download `SweepVPN-…-windows-x64.exe` and run it. Windows SmartScreen will say it "protected your PC" because the app is not code-signed: click **More info → Run anyway**.
 
+**New in 2.9**
+- **New app icon:** the Corridor shield, on the window and on the .exe itself.
+
 **New in 2.8**
 - **Check connection:** shows whether you are protected, from which country, how long you have been connected, data used, and a speed test.
 - **Connect on open** (off by default).

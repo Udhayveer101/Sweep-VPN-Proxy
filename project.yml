@@ -50,8 +50,8 @@ targets:
         INFOPLIST_FILE: Apps/iOS/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
         TARGETED_DEVICE_FAMILY: "1,2"
         # The iOS app ships as the WARP build, like the macOS release: the
         # WireGuard Connect path needs a signed server bundle no build carries.
@@ -79,8 +79,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/iOSTunnel/Tunnel.entitlements
         INFOPLIST_FILE: Apps/iOSTunnel/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -99,8 +99,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/iOSWarp/Tunnel.entitlements
         INFOPLIST_FILE: Apps/iOSWarp/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -118,8 +118,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/iOSWidget/Widget.entitlements
         INFOPLIST_FILE: Apps/iOSWidget/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "26"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
   SweepVPN-macOS:
     type: application
     platform: macOS
@@ -147,8 +147,8 @@ targets:
         INFOPLIST_FILE: Apps/macOS/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: SweepIcon
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
     dependencies:
       - target: SweepVPN-macOS-Tunnel
         embed: true
@@ -181,8 +181,8 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: YES
         SWEEP_PROXY_ONLY: YES
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -201,8 +201,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/macOSFilter/Filter.entitlements
         INFOPLIST_FILE: Apps/macOSFilter/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -219,8 +219,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/macOSTunnel/Tunnel.entitlements
         INFOPLIST_FILE: Apps/macOSTunnel/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "2.8"
-        CURRENT_PROJECT_VERSION: "25"
+        MARKETING_VERSION: "2.9"
+        CURRENT_PROJECT_VERSION: "27"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
