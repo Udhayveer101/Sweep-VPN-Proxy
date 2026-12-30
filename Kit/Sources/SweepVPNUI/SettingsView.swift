@@ -6,103 +6,97 @@ import SweepVPNKit
 public struct SettingsView: View {
     @ObservedObject var model: VPNViewModel
     @Environment(\.dismiss) private var dismiss
-    #if os(iOS)
-    @State private var showsAdvanced = false
-    #endif
 
     public init(model: VPNViewModel) { self.model = model }
 
     public var body: some View {
-        NavigationStack {
-            Form {
-                #if os(macOS)
-                MacSettingsSection(model: model, showsConnectionToggles: model.proxyOnly)
-                #else
-                if model.proxyOnly {
-                    Section("General") {
-                        Toggle(isOn: $model.connectOnOpenEnabled) {
-                            Text("Connect on open")
-                            Text("On: connects when you open Sweep. Off: waits for the power button.")
-                        }
-                    }
-                }
-                #endif
-                Section("Help") {
-                    Button("Set up again") { model.activeSheet = .onboarding }
-                    Button("Connection log") { model.activeSheet = .connectionLog }
-                    Text("The connection log contains no IP addresses, domains or DNS names.")
-                        .font(.footnote).foregroundStyle(.secondary)
-                }
-                #if os(macOS)
-                Section("Updates") {
-                    LabeledContent("Version", value: model.appVersion)
-                    if let update = model.availableUpdate {
-                        Text("Version \(update.version) is available.")
-                        HStack {
-                            Button("Update now") { model.installUpdate() }
-                                .disabled(model.updateState == .downloading || model.updateState == .installing)
-                            Button("Later") { model.snoozeUpdate() }
-                        }
-                    } else {
-                        Button("Check for updates") { model.checkForUpdates(force: true) }
-                            .disabled(model.updateState == .checking)
-                    }
-                    switch model.updateState {
-                    case .checking:
-                        Text("Checking…").font(.footnote).foregroundStyle(.secondary)
-                    case .downloading:
-                        // The download is verified against the checksum the
-                        // release publishes before the disk image is opened.
-                        Text("Downloading and verifying…").font(.footnote).foregroundStyle(.secondary)
-                    case .installing:
-                        Text("Installing. Sweep VPN will restart…").font(.footnote).foregroundStyle(.secondary)
-                    case .failed(let why):
-                        Text(why).font(.footnote).foregroundStyle(Midnight.danger)
-                    case .idle:
-                        EmptyView()
-                    }
-                }
-                #endif
-                #if os(iOS)
-                Section {
-                    DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
-                        LabeledContent("Disguise name") {
-                            TextField("example.com", text: Binding(
-                                get: { model.options.warpSNI },
-                                set: {
-                                    var o = model.options
-                                    o.warpSNI = $0.trimmingCharacters(in: .whitespaces)
-                                    model.options = o
-                                }))
-                                .font(.system(.footnote, design: .monospaced))
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .multilineTextAlignment(.trailing)
-                                .disabled(model.systemProxyEnabled)
-                        }
-                        Text("The website your connection appears to visit. Change only if connecting fails. Disconnect first.")
-                            .font(.footnote).foregroundStyle(.secondary)
-                    }
-                }
-                #endif
-            }
-            .formStyle(.grouped)
+        VStack(spacing: 0) {
+            SheetHeader(title: "Settings") { dismiss() }
+            ScrollView { content }
+        }
+        #if os(macOS)
+        .frame(minWidth: 420, idealWidth: 440, minHeight: 430, idealHeight: 560)
+        #endif
+    }
+
+    /// Everything under the header, without the scroll view, so it can be
+    /// rendered off-screen.
+    var content: some View {
+        VStack(alignment: .leading, spacing: 24) {
             #if os(macOS)
-            // A grouped form on macOS lays labels out in a leading column; the
-            // extra width keeps the longer ones from clipping in the settings
-            // window, and the padding keeps body text off the edge.
-            .padding(.horizontal, 8)
-            .frame(minWidth: 420, minHeight: 430)
+            MacSettingsSection(model: model, showsConnectionToggles: model.proxyOnly)
+            #else
+            if model.proxyOnly {
+                RowGroup(title: "General") {
+                    SwitchRow(title: "Connect when Sweep opens", isOn: $model.connectOnOpenEnabled)
+                }
+            }
             #endif
-            .navigationTitle("Settings")
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
+            RowGroup(title: "Help", note: "The connection log contains no IP addresses, domains or DNS names.") {
+                LinkRow(title: "Set up again") { model.activeSheet = .onboarding }
+                RowDivider()
+                LinkRow(title: "Connection log") { model.activeSheet = .connectionLog }
+            }
+            #if os(macOS)
+            updates
+            #else
+            RowGroup(title: "Advanced",
+                     note: "The website your connection appears to visit. Change it only if connecting fails, and disconnect first.") {
+                HStack(spacing: 12) {
+                    Text("Disguise name")
+                    TextField("example.com", text: Binding(
+                        get: { model.options.warpSNI },
+                        set: {
+                            var o = model.options
+                            o.warpSNI = $0.trimmingCharacters(in: .whitespaces)
+                            model.options = o
+                        }))
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(Palette.sub)
+                        .disabled(model.systemProxyEnabled)
+                        .accessibilityLabel("Disguise name")
+                }
+                .groupRow()
+            }
+            #endif
+        }
+        .padding(.horizontal, Metrics.body < 17 ? 20 : 16).padding(.top, 4).padding(.bottom, 24)
+    }
+
+    #if os(macOS)
+    private var updates: some View {
+        RowGroup(title: "Updates") {
+            HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Version \(model.appVersion)")
+                    if let update = model.availableUpdate {
+                        Text("Version \(update.version) is available.").noteStyle()
+                    }
+                    // A download is verified against the checksum the release
+                    // publishes before the disk image is opened.
+                    UpdateProgress(state: model.updateState)
+                }
+                Spacer(minLength: 12)
+                if model.availableUpdate != nil {
+                    Button("Later") { model.snoozeUpdate() }
+                    Button("Update") { model.installUpdate() }
+                        .buttonStyle(PillButtonStyle(solid: true))
+                        .disabled(model.updateState == .downloading || model.updateState == .installing)
+                } else {
+                    Button("Check for updates") { model.checkForUpdates(force: true) }
+                        .disabled(model.updateState == .checking)
+                }
+            }
+            .buttonStyle(PillButtonStyle())
+            .groupRow()
         }
     }
+    #endif
 }
 
-/// Server list. Row 1 is Automatic (connect to whatever is fastest right now),
-/// row 2 is the fastest server pinned so it is always one tap away, and the rest
-/// are ordered fastest → slowest from live measurements.
 /// Server list. Row 1 is Automatic (connect to whatever is fastest right now),
 /// row 2 is the fastest server pinned so it is always one tap away, and the rest
 /// are ordered fastest → slowest from live measurements.
@@ -132,94 +126,55 @@ public struct ServerPickerView: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            SheetHeader(title: "Servers") { dismiss() }
             if model.servers.isEmpty {
                 emptyState
             } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(visibleEntries) { entry in
-                            row(for: entry)
-                                .padding(.horizontal, 16).padding(.vertical, 10)
-                            Divider().padding(.leading, 16)
-                        }
-                        footer
-                    }
-                }
+                TextField("Search", text: $search).sweepField()
+                    .padding(.horizontal, 16).padding(.bottom, 14)
+                ScrollView { content }
             }
         }
-        .frame(minWidth: 320)
+        #if os(macOS)
+        .frame(minWidth: 420, minHeight: 480)
+        #endif
     }
 
     /// An empty list here is not a loading glitch: Sweep will only ever offer
     /// servers that came out of a signature-verified bundle, so "empty" means
     /// "no bundle yet" and has to say so.
     private var emptyState: some View {
-        VStack(spacing: 12) {
-            Image(systemName: "server.rack")
-                .font(.system(size: 34)).foregroundStyle(.secondary)
-            Text("No servers yet").font(.headline)
-            Text("Sweep only connects to servers from a configuration bundle signed with your own key. Nothing has been signed into this build yet.")
-                .font(.caption).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+        EmptyNote(title: "No servers yet",
+                  detail: "Sweep only connects to servers from a configuration signed with your own key. This build has none yet.") {
             Button("How to finish setup") { model.activeSheet = .setupGuide }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(PillButtonStyle(solid: true))
             Button("Browse public relays") { model.activeSheet = .publicRelays }
-                .buttonStyle(.bordered)
-            Text("Public relays are volunteer-run and can log you. They are a way around a "
-                 + "blocked site, not a substitute for a server of your own.")
-                .font(.caption2).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
+            Text("Public relays are run by volunteers and can log you. They get around a blocked site; they do not replace a server of your own.")
+                .noteStyle().frame(maxWidth: 320).padding(.top, 4)
         }
-        .padding(28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// The rows themselves, without the scroll container, so they can be
     /// rendered and inspected off-screen as well as scrolled in the app.
     var content: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ForEach(visibleEntries) { entry in
-                row(for: entry)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                Divider().padding(.leading, 16)
+        VStack(alignment: .leading, spacing: 24) {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(visibleEntries) { entry in
+                    if entry.id != visibleEntries.first?.id { RowDivider() }
+                    row(for: entry)
+                }
             }
-            footer
-        }
-    }
-
-    private var header: some View {
-        HStack(spacing: 12) {
-            Text("Server").font(.headline)
-            Spacer()
-            TextField("Search", text: $search)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 160)
-            Button("Done") { dismiss() }
-        }
-        .padding(16)
-    }
-
-    private var footer: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Speeds are measured from this network. The list re-orders itself as measurements arrive, and again whenever you change network.")
-                .font(.caption).foregroundStyle(.secondary)
-            Toggle("Show servers that need an operator account",
-                   isOn: Binding(get: { model.showAccountOnlyServers },
-                                 set: { model.setShowAccountOnlyServers($0) }))
-                .font(.callout)
-            Text("Imported public relay lists are measurable but only carry traffic once this device's key is registered with that operator.")
-                .font(.caption).foregroundStyle(.secondary)
-            Divider()
-            Button {
-                model.activeSheet = .publicRelays
-            } label: {
-                Label("Browse public relays (VPN Gate)", systemImage: "antenna.radiowaves.left.and.right")
+            .sweepCard()
+            RowGroup(note: "Speeds are measured from this network. The list sorts itself as results arrive.") {
+                SwitchRow(title: "Show servers that need an operator account",
+                          detail: "They carry traffic only after this device's key is registered with the operator.",
+                          isOn: Binding(get: { model.showAccountOnlyServers },
+                                        set: { model.setShowAccountOnlyServers($0) }))
+                RowDivider()
+                LinkRow(title: "Public relays") { model.activeSheet = .publicRelays }
             }
-            .buttonStyle(.bordered)
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.bottom, 24)
     }
 
     @ViewBuilder
@@ -231,81 +186,70 @@ public struct ServerPickerView: View {
                 dismiss()
             } label: {
                 HStack(spacing: 10) {
-                    Image(systemName: "bolt.badge.automatic.fill").foregroundStyle(.tint)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Automatic").font(.body.weight(.semibold))
-                        Text(fastest.map { "Fastest right now — \($0.name)" } ?? "No server measured yet")
-                            .font(.caption).foregroundStyle(.secondary)
+                        Text("Automatic")
+                        Text(fastest.map { "Fastest right now: \($0.name)" } ?? "No server measured yet").noteStyle()
                     }
                     Spacer()
-                    if model.isAutomaticSelected { Image(systemName: "checkmark") }
+                    if model.isAutomaticSelected { SelectedMark() }
                 }
-                .contentShape(Rectangle())
+                .groupRow().contentShape(.rect)
             }
             .buttonStyle(.plain)
 
         case .fastest(let server, let probe):
-            serverRow(server, probe, badge: "Fastest")
+            serverRow(server, probe, fastest: true)
 
         case .server(let server, let probe):
-            serverRow(server, probe, badge: nil)
+            serverRow(server, probe, fastest: false)
         }
     }
 
-    private func serverRow(_ server: Server, _ probe: ServerProbe?, badge: String?) -> some View {
+    private func serverRow(_ server: Server, _ probe: ServerProbe?, fastest: Bool) -> some View {
         Button {
             model.select(server: server)
             dismiss()
         } label: {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(server.name).lineLimit(1)
-                        if let badge {
-                            Text(badge)
-                                .font(.caption2.weight(.semibold))
-                                .padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(.tint.opacity(0.15), in: Capsule())
-                        }
-                        if server.requiresAccount {
-                            Image(systemName: "person.badge.key")
-                                .font(.caption2).foregroundStyle(.secondary)
-                                .accessibilityLabel("needs an operator account")
-                        }
-                    }
-                    HStack(spacing: 6) {
-                        Text(server.countryCode)
-                        if let provider = server.provider { Text("· \(provider)").lineLimit(1) }
-                    }
-                    .font(.caption).foregroundStyle(.secondary)
+                    Text(server.name).lineLimit(1)
+                    Text([fastest ? "Fastest" : nil, server.countryCode, server.provider,
+                          server.requiresAccount ? "needs an operator account" : nil]
+                        .compactMap { $0 }.joined(separator: ", ")).noteStyle()
                 }
                 Spacer()
                 latency(probe)
-                if model.selectedServerID == server.id { Image(systemName: "checkmark") }
+                if model.selectedServerID == server.id { SelectedMark() }
             }
-            .contentShape(Rectangle())
+            .groupRow().contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(accessibilityText(server, probe, badge: badge))
+        .accessibilityLabel(accessibilityText(server, probe, fastest: fastest))
     }
 
     @ViewBuilder
     private func latency(_ probe: ServerProbe?) -> some View {
         if let probe, probe.rttMs.isFinite {
-            Text("\(Int(probe.rttMs)) ms")
-                .font(.caption.monospacedDigit())
+            Text("\(Int(probe.rttMs)) ms").monospacedDigit()
                 .foregroundStyle(Presentation.Quality
                     .from(rttMs: probe.rttMs, lossFraction: probe.lossFraction).tint)
         } else {
-            Text("—").font(.caption).foregroundStyle(.tertiary)
+            Text("Not measured").noteStyle()
         }
     }
 
-    private func accessibilityText(_ server: Server, _ probe: ServerProbe?, badge: String?) -> String {
+    private func accessibilityText(_ server: Server, _ probe: ServerProbe?, fastest: Bool) -> String {
         var parts = [server.name]
-        if badge != nil { parts.append("fastest server") }
+        if fastest { parts.append("fastest server") }
         if let probe, probe.rttMs.isFinite { parts.append("\(Int(probe.rttMs)) milliseconds") }
         if server.requiresAccount { parts.append("needs an operator account") }
         return parts.joined(separator: ", ")
+    }
+}
+
+/// The tick on the chosen row of a list.
+struct SelectedMark: View {
+    var body: some View {
+        Image(systemName: "checkmark").fontWeight(.semibold).accessibilityLabel("Selected")
     }
 }

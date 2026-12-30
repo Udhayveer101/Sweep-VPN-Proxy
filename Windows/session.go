@@ -65,27 +65,32 @@ func (w *dropWatch) observe(up bool, elapsed time.Duration) bool {
 	return true
 }
 
-// sessionText is "Connected for 1 h 12 min · 340 MB used", or "" when not
-// connected.
-func sessionText(since, now time.Time, bytes uint64) string {
+// sessionInfo is what the window shows about this connection, worded like
+// SessionSummary on the Mac. Data is "" until something has been carried.
+type sessionInfo struct {
+	Time string `json:"time"`
+	Data string `json:"data"`
+}
+
+// summarize returns nil when not connected.
+func summarize(since, now time.Time, bytes uint64) *sessionInfo {
 	if since.IsZero() {
-		return ""
+		return nil
 	}
+	s := &sessionInfo{Time: "Under a minute"}
 	minutes := max(0, int(now.Sub(since)/time.Minute))
-	took := "under a minute"
 	if minutes >= 60 {
-		took = fmt.Sprintf("%d h %d min", minutes/60, minutes%60)
+		s.Time = fmt.Sprintf("%d h %d min", minutes/60, minutes%60)
 	} else if minutes >= 1 {
-		took = fmt.Sprintf("%d min", minutes)
+		s.Time = fmt.Sprintf("%d min", minutes)
 	}
-	s := "Connected for " + took
 	switch {
 	case bytes >= 1e9:
-		s += fmt.Sprintf(" · %.1f GB used", float64(bytes)/1e9)
+		s.Data = fmt.Sprintf("%.1f GB", float64(bytes)/1e9)
 	case bytes >= 1e6:
-		s += fmt.Sprintf(" · %d MB used", bytes/1e6)
+		s.Data = fmt.Sprintf("%d MB", bytes/1e6)
 	case bytes > 0:
-		s += fmt.Sprintf(" · %d KB used", max(1, bytes/1000))
+		s.Data = fmt.Sprintf("%d KB", max(1, bytes/1000))
 	}
 	return s
 }

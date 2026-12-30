@@ -20,7 +20,7 @@ public enum SystemProxy {
         case failed(String)
         public var errorDescription: String? {
             switch self {
-            case .cancelled: return "Cancelled — the system proxy was not changed."
+            case .cancelled: return "Cancelled. The system proxy was not changed."
             case .failed(let why): return why
             }
         }

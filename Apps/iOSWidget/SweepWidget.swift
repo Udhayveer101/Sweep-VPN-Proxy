@@ -39,8 +39,7 @@ struct SweepHomeWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: VPNSwitch.widgetKind, provider: VPNTimeline()) { entry in
             VPNWidgetView(state: entry.state)
-                .containerBackground(.black, for: .widget)
-                .environment(\.colorScheme, .dark)
+                .containerBackground(Palette.widget, for: .widget)
         }
         .configurationDisplayName("Sweep VPN")
         .description("Connect or disconnect without opening the app.")
@@ -50,51 +49,48 @@ struct SweepHomeWidget: Widget {
     }
 }
 
-/// Every size keeps the Connect button. Bigger ones add the connected time,
-/// then the start time and route.
+/// Every size can connect and disconnect: the small one as a whole, the others
+/// with a button. Bigger ones add the start time and route.
 struct VPNWidgetView: View {
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var mode
     let state: VPNSwitch.State
 
-    // `Midnight.good` and `Midnight.accent`; the widget does not link the package.
-    private static let good = Color(red: 0.188, green: 0.82, blue: 0.345)
-    private static let accent = Color(red: 0.039, green: 0.518, blue: 1)
-
     var body: some View {
-        switch family {
-        case .systemMedium: medium
-        case .systemLarge: large
-        case .systemExtraLarge: extraLarge
-        default: small
+        Group {
+            switch family {
+            case .systemMedium: medium
+            case .systemLarge: large
+            case .systemExtraLarge: extraLarge
+            default: small
+            }
         }
+        .foregroundStyle(Palette.ink)
     }
 
     private var small: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            glyph(30)
-            Spacer(minLength: 0)
-            title(.subheadline)
-            button(.regular)
+        Button(intent: SetVPNIntent(!state.isOn)) {
+            VStack(alignment: .leading, spacing: 2) {
+                shield(48)
+                Spacer(minLength: 0)
+                title(17)
+                if let since = state.since { timer(since, size: 13) }
+                note(state.isOn ? "Tap to disconnect" : state.phase == .off ? "Tap to connect" : words.note)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .contentShape(.rect)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .buttonStyle(.plain)
     }
 
     private var medium: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                VStack(alignment: .leading, spacing: 2) {
-                    title(.subheadline)
-                    if let since = state.since {
-                        timer(since, size: 34)
-                    } else {
-                        note
-                    }
-                }
-                Spacer(minLength: 8)
-                glyph(34)
+        HStack(spacing: 20) {
+            shield(88)
+            VStack(alignment: .leading, spacing: 2) {
+                title(20)
+                if let since = state.since { timer(since, size: 14) } else { note(words.note) }
+                button(height: 40).padding(.top, 10)
             }
-            Spacer(minLength: 0)
-            button(.regular)
         }
     }
 
@@ -102,47 +98,42 @@ struct VPNWidgetView: View {
         // A large widget is ~300 pt tall on the smallest iPad and ~380 on a
         // big iPhone; take the roomier layout only where it fits.
         ViewThatFits(in: .vertical) {
-            large(emblem: 104, time: 44, spacing: 14)
-            large(emblem: 68, time: 32, spacing: 8)
+            large(emblem: 120, spacing: 16)
+            large(emblem: 84, spacing: 10)
         }
     }
 
-    private func large(emblem: CGFloat, time: CGFloat, spacing: CGFloat) -> some View {
+    private func large(emblem: CGFloat, spacing: CGFloat) -> some View {
         VStack(spacing: spacing) {
             Spacer(minLength: 0)
-            hero(emblem: emblem, time: time)
+            hero(emblem: emblem)
             Spacer(minLength: 0)
             details
-            button(.large)
+            button(height: 44)
         }
     }
 
     private var extraLarge: some View {
         HStack(spacing: 24) {
-            hero(emblem: 132, time: 52)
-                .frame(maxWidth: .infinity)
+            hero(emblem: 150).frame(maxWidth: .infinity)
             VStack(alignment: .leading, spacing: 14) {
-                Text("Sweep VPN").font(.title2.weight(.semibold))
+                Text("Sweep VPN").font(.system(size: 20, weight: .semibold))
                 Spacer(minLength: 0)
                 details
-                button(.large)
+                button(height: 44)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func hero(emblem: CGFloat, time: CGFloat) -> some View {
-        VStack(spacing: 8) {
-            ZStack {
-                Circle().stroke(tint.opacity(state.phase == .off ? 0.3 : 0.9), lineWidth: 4)
-                glyph(emblem * 0.42)
-            }
-            .frame(width: emblem, height: emblem)
-            title(.title3)
+    private func hero(emblem: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            shield(emblem).padding(.bottom, 12)
+            title(24)
             if let since = state.since {
-                timer(since, size: time).multilineTextAlignment(.center)
+                timer(since, size: 16).multilineTextAlignment(.center)
             } else {
-                note
+                note(words.note)
             }
         }
     }
@@ -158,69 +149,71 @@ struct VPNWidgetView: View {
             }
             row("Route") { Text("Cloudflare WARP") }
         }
-        .padding(12)
-        .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     private func row(_ label: String, @ViewBuilder value: () -> some View) -> some View {
         HStack {
-            Text(label).foregroundStyle(.secondary)
+            Text(label).foregroundStyle(Palette.sub)
             Spacer(minLength: 8)
             value()
         }
-        .font(.footnote)
+        .font(.system(size: 13))
         .lineLimit(1).minimumScaleFactor(0.8)
     }
 
-    private var tint: Color { state.phase == .on ? Self.good : .secondary }
-
-    private func glyph(_ size: CGFloat) -> some View {
-        Image(systemName: state.isOn ? "lock.shield.fill" : "shield.slash")
-            .font(.system(size: size, weight: .medium))
-            .foregroundStyle(tint)
+    /// The shield at rest. A widget cannot animate, so "connecting" is one still
+    /// moment of the sweep. Tinted Home Screens keep only opacity, not colour.
+    private func shield(_ width: CGFloat) -> some View {
+        let pose: ShieldPose = switch state.phase {
+        case .on: ShieldPose(on: 1, green: 1)
+        case .connecting: ShieldPose(busy: 1, head: 200)
+        case .off, .disconnecting: ShieldPose()
+        }
+        return ShieldDrawing(pose: pose, width: width)
+            .opacity(mode != .fullColor && state.phase != .on ? 0.4 : 1)
             .widgetAccentable()
+            .accessibilityHidden(true)
     }
 
-    private func title(_ font: Font) -> some View {
+    private func title(_ size: CGFloat) -> some View {
         Text(words.title)
-            .font(font.weight(.semibold))
+            .font(.system(size: size, weight: .semibold))
             .lineLimit(1).minimumScaleFactor(0.75)
     }
 
-    private var note: some View {
-        Text(words.note)
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+    private func note(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(Palette.sub)
             .lineLimit(2).minimumScaleFactor(0.8)
     }
 
     private var words: (title: String, note: String) {
         switch state.phase {
-        case .on: ("Connected", "Your traffic is protected.")
-        case .connecting: ("Connecting…", "This takes a few seconds.")
-        case .disconnecting: ("Disconnecting…", "This takes a few seconds.")
-        case .off: ("Not connected", "Your traffic is not protected.")
+        case .on: ("Connected", "Traffic goes through WARP")
+        case .connecting: ("Connecting", "This takes a few seconds")
+        case .disconnecting: ("Disconnecting", "This takes a few seconds")
+        case .off: ("Not connected", "Traffic is direct")
         }
     }
 
     private func timer(_ since: Date, size: CGFloat) -> some View {
         Text(since, style: .timer)
-            .font(.system(size: size, weight: .light, design: .rounded))
+            .font(.system(size: size))
             .monospacedDigit()
-            .foregroundStyle(tint)
-            .lineLimit(1).minimumScaleFactor(0.6)
+            .lineLimit(1)
     }
 
-    private func button(_ size: ControlSize) -> some View {
-        Button(intent: SetVPNIntent(!state.isOn)) {
+    private func button(height: CGFloat) -> some View {
+        let solid = !state.isOn, tinted = mode != .fullColor
+        return Button(intent: SetVPNIntent(!state.isOn)) {
             Text(state.isOn ? "Disconnect" : "Connect")
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(solid && !tinted ? Palette.onInk : Palette.ink)
+                .frame(maxWidth: .infinity, minHeight: height)
+                .background((solid ? Palette.ink : Palette.fill).opacity(tinted ? 0.2 : 1), in: .capsule)
         }
-        .buttonStyle(.borderedProminent)
-        .buttonBorderShape(.capsule)
-        .controlSize(size)
-        .tint(state.isOn ? Color(white: 0.24) : Self.accent)
+        .buttonStyle(.plain)
     }
 }
 

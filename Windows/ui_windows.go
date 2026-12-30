@@ -14,6 +14,7 @@ import (
 	"fyne.io/systray"
 	webview2 "github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // The app window: the same screens as the Mac app (HomeView, SettingsView,
@@ -34,6 +35,7 @@ var appIconPNG []byte
 
 var (
 	user32               = windows.NewLazySystemDLL("user32.dll")
+	procDwmSetAttribute  = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 	procSetWindowLongPtr = user32.NewProc("SetWindowLongPtrW")
 	procCallWindowProc   = user32.NewProc("CallWindowProcW")
 	procShowWindow       = user32.NewProc("ShowWindow")
@@ -47,12 +49,14 @@ var (
 )
 
 const (
-	gwlpWndProc = ^uintptr(3) // GWLP_WNDPROC (-4)
-	wmClose     = 0x0010
-	wmSetIcon   = 0x0080
-	swHide      = 0
-	swShow      = 5
-	swRestore   = 9
+	gwlpWndProc     = ^uintptr(3) // GWLP_WNDPROC (-4)
+	wmClose         = 0x0010
+	wmSettingChange = 0x001A
+	dwmwaDarkMode   = 20 // DWMWA_USE_IMMERSIVE_DARK_MODE
+	wmSetIcon       = 0x0080
+	swHide          = 0
+	swShow          = 5
+	swRestore       = 9
 )
 
 // enableDPIAwareness keeps text sharp on scaled displays. Without it Windows
@@ -163,6 +167,7 @@ func (w *window) run(ready chan struct{}) {
 	hwnd := uintptr(wv.Window())
 	wv.SetSize(scaled(420), scaled(620), webview2.HintMin)
 	setWindowIcon(hwnd)
+	matchTitleBar(hwnd)
 	w.orig, _, _ = procSetWindowLongPtr.Call(hwnd, gwlpWndProc, windows.NewCallback(subclassProc))
 
 	// Bound calls run on this thread and block it, so anything slow goes
@@ -201,8 +206,27 @@ func subclassProc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	}
+	if msg == wmSettingChange { // the light or dark setting may have changed
+		matchTitleBar(hwnd)
+	}
 	r, _, _ := procCallWindowProc.Call(w.orig, hwnd, msg, wp, lp)
 	return r
+}
+
+// matchTitleBar makes the title bar follow Windows' light or dark app setting,
+// as the page does. Windows builds without dark title bars ignore it.
+func matchTitleBar(hwnd uintptr) {
+	var dark uint32
+	if k, err := registry.OpenKey(registry.CURRENT_USER,
+		`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE); err == nil {
+		if light, _, err := k.GetIntegerValue("AppsUseLightTheme"); err == nil && light == 0 {
+			dark = 1
+		}
+		k.Close()
+	}
+	if procDwmSetAttribute.Find() == nil {
+		procDwmSetAttribute.Call(hwnd, dwmwaDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+	}
 }
 
 func setWindowIcon(hwnd uintptr) {
@@ -256,30 +280,30 @@ func (w *window) eval(js string) {
 
 // uiState is everything ui.html renders. Field names are its contract.
 type uiState struct {
-	Version      string     `json:"version"`
-	Registered   bool       `json:"registered"`
-	Warp         string     `json:"warp"`
-	Status       string     `json:"status"`
-	LastError    string     `json:"lastError"`
-	Game         bool       `json:"game"`
-	GameState    string     `json:"gameState"`
-	GameStatus   string     `json:"gameStatus"`
-	GameBusy     bool       `json:"gameBusy"`
-	Disguise     string     `json:"disguise"`
-	SNI          string     `json:"sni"`
-	Startup      bool       `json:"startup"`
-	KeepInTray   bool       `json:"keepInTray"`
-	Update       string     `json:"update"`
-	UpdateState  string     `json:"updateState"`
-	UpdateError  string     `json:"updateError"`
-	UpdateNotice string     `json:"updateNotice"`
-	SetupBusy    bool       `json:"setupBusy"`
-	SetupError   string     `json:"setupError"`
-	Check        checkState `json:"check"`
-	Session      string     `json:"session"` // time and data; "" when not connected
-	ConnectOpen  bool       `json:"connectOnOpen"`
-	DropAlert    bool       `json:"dropAlert"`
-	Sheet        string     `json:"sheet,omitempty"`
+	Version      string       `json:"version"`
+	Registered   bool         `json:"registered"`
+	Warp         string       `json:"warp"`
+	Status       string       `json:"status"`
+	LastError    string       `json:"lastError"`
+	Game         bool         `json:"game"`
+	GameState    string       `json:"gameState"`
+	GameStatus   string       `json:"gameStatus"`
+	GameBusy     bool         `json:"gameBusy"`
+	Disguise     string       `json:"disguise"`
+	SNI          string       `json:"sni"`
+	Startup      bool         `json:"startup"`
+	KeepInTray   bool         `json:"keepInTray"`
+	Update       string       `json:"update"`
+	UpdateState  string       `json:"updateState"`
+	UpdateError  string       `json:"updateError"`
+	UpdateNotice string       `json:"updateNotice"`
+	SetupBusy    bool         `json:"setupBusy"`
+	SetupError   string       `json:"setupError"`
+	Check        checkState   `json:"check"`
+	Session      *sessionInfo `json:"session"` // nil when not connected
+	ConnectOpen  bool         `json:"connectOnOpen"`
+	DropAlert    bool         `json:"dropAlert"`
+	Sheet        string       `json:"sheet,omitempty"`
 }
 
 func (a *app) snapshot() uiState {
@@ -298,12 +322,12 @@ func (a *app) snapshot() uiState {
 		s.Status = status
 	}
 	s.LastError = a.lastError
-	s.Session = sessionText(a.since, time.Now(), a.usage.total)
+	s.Session = summarize(a.since, time.Now(), a.usage.total)
 	s.Game, s.GameState, s.GameBusy = a.gameOn, a.gameState, a.gameBusy
 	if a.gameOn {
 		s.GameStatus = status
 	} else if a.gameBusy {
-		s.GameStatus = "Waiting for Windows to grant administrator rights…"
+		s.GameStatus = "Waiting for Windows to grant administrator rights"
 	}
 	if a.update != nil {
 		s.Update = a.update.Version

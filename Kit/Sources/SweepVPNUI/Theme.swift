@@ -1,91 +1,263 @@
 import SwiftUI
 
-/// The app's one look, on the Mac, iPhone and iPad alike: true black, dark
-/// grey surfaces, system blue for what you can press and green for "protected".
-enum Midnight {
-    static let background = Color.black
-    static let card = Color(red: 0.11, green: 0.11, blue: 0.118)       // #1c1c1e
-    static let raised = Color(red: 0.173, green: 0.173, blue: 0.18)    // #2c2c2e
-    static let accent = Color(red: 0.039, green: 0.518, blue: 1)       // #0a84ff
-    static let good = Color(red: 0.188, green: 0.82, blue: 0.345)      // #30d158
-    static let danger = Color(red: 1, green: 0.271, blue: 0.227)       // #ff453a
-    static let warning = Color(red: 1, green: 0.624, blue: 0.039)      // #ff9f0a
-    static let hairline = Color.primary.opacity(0.12)
-
-    /// Chrome behind a row, a banner or a panel: a flat card.
-    static let surface = card
-    static let panel = card
+/// Text sizes that differ between a window at arm's length and a phone.
+enum Metrics {
+    #if os(macOS)
+    static let title: CGFloat = 26, sheetTitle: CGFloat = 17, body: CGFloat = 13, note: CGFloat = 11
+    static let row: CGFloat = 44, radius: CGFloat = 12
+    #else
+    static let title: CGFloat = 32, sheetTitle: CGFloat = 26, body: CGFloat = 17, note: CGFloat = 13
+    static let row: CGFloat = 52, radius: CGFloat = 18
+    #endif
 }
 
 extension View {
-    /// Root of a window or sheet: black canvas, dark controls, blue tint.
-    func midnightPage() -> some View {
-        background(Midnight.background)
-            .tint(Midnight.accent)
-            .preferredColorScheme(.dark)
+    /// Root of a window or sheet. Follows the system's light or dark setting.
+    func sweepPage() -> some View {
+        font(.system(size: Metrics.body))
+            .foregroundStyle(Palette.ink)
+            .tint(Palette.ink)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Palette.page.ignoresSafeArea())
     }
 
-    /// A surface one step above the page.
-    func midnightCard(radius: CGFloat = 16, raised: Bool = false) -> some View {
-        background(raised ? Midnight.raised : Midnight.card,
-                   in: .rect(cornerRadius: radius, style: .continuous))
+    func sweepCard() -> some View {
+        background(Palette.card, in: .rect(cornerRadius: Metrics.radius, style: .continuous))
+    }
+
+    /// Small supporting text under a row or a group.
+    func noteStyle(_ color: Color = Palette.sub) -> some View {
+        font(.system(size: Metrics.note)).foregroundStyle(color)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// The home screen's one control: a round power button whose ring is the
-/// connection state. Grey when off, a turning blue arc while starting, green
-/// once traffic is carried.
-struct PowerOrb: View {
-    enum Phase { case off, starting, on }
+/// Capsule buttons. One solid button per screen; the rest are quiet.
+struct PillButtonStyle: ButtonStyle {
+    enum Size { case small, main }
+    var solid = false
+    var size = Size.small
+    @Environment(\.isEnabled) private var enabled
 
-    let phase: Phase
-    let action: () -> Void
+    private var height: CGFloat {
+        #if os(macOS)
+        size == .main ? 40 : 30
+        #else
+        size == .main ? 54 : 40
+        #endif
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: size == .main ? Metrics.body + (Metrics.body < 17 ? 1 : 0) : min(Metrics.body, 15),
+                          weight: .semibold))
+            .lineLimit(1)
+            .padding(.horizontal, 18)
+            .frame(maxWidth: size == .main ? .infinity : nil, minHeight: height)
+            .foregroundStyle(solid ? Palette.onInk : Palette.ink)
+            .background(solid ? Palette.ink : Palette.fill, in: .capsule)
+            .contentShape(.capsule)
+            .opacity(enabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+    }
+}
+
+/// Plain text that acts, like "Check connection".
+struct TextButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .fontWeight(.medium)
+            .padding(.horizontal, 12).frame(minHeight: Metrics.row)
+            .contentShape(.rect)
+            .opacity(configuration.isPressed ? 0.5 : 1)
+    }
+}
+
+/// The system switch always has a white thumb, which disappears on the light
+/// track this palette uses in dark mode.
+struct SweepSwitchStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var turning = false
 
-    private var color: Color {
-        switch phase {
-        case .off: return .secondary
-        case .starting: return Midnight.accent
-        case .on: return Midnight.good
+    #if os(macOS)
+    private let width: CGFloat = 38, height: CGFloat = 22
+    #else
+    private let width: CGFloat = 50, height: CGFloat = 30
+    #endif
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing: 20) {
+                configuration.label.frame(maxWidth: .infinity, alignment: .leading)
+                Capsule().fill(on ? Palette.ink : Palette.off)
+                    .frame(width: width, height: height)
+                    .overlay(alignment: on ? .trailing : .leading) {
+                        Circle().fill(on ? Palette.onInk : .white).padding(2)
+                    }
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: on)
+        .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label } }
+    }
+}
+
+/// Title and Done at the top of every sheet.
+struct SheetHeader<Actions: View>: View {
+    let title: String
+    let done: () -> Void
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title).font(.system(size: Metrics.sheetTitle, weight: .semibold))
+                .accessibilityAddTraits(.isHeader)
+            Spacer()
+            actions
+            Button("Done", action: done).keyboardShortcut(.cancelAction)
+        }
+        .buttonStyle(PillButtonStyle())
+        .padding(.horizontal, 20)
+        .padding(.top, Metrics.body < 17 ? 14 : 24).padding(.bottom, 14)
+    }
+}
+
+extension SheetHeader where Actions == EmptyView {
+    init(title: String, done: @escaping () -> Void) {
+        self.init(title: title, done: done) { EmptyView() }
+    }
+}
+
+/// A titled group of rows on a card, with an optional note under it.
+struct RowGroup<Content: View>: View {
+    var title: String?
+    var note: String?
+    var noteColor = Palette.sub
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let title {
+                Text(title).font(.system(size: min(Metrics.body, 15), weight: .semibold))
+                    .padding(.horizontal, 16).accessibilityAddTraits(.isHeader)
+            }
+            VStack(alignment: .leading, spacing: 0) { content }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .sweepCard()
+            if let note { Text(note).noteStyle(noteColor).padding(.horizontal, 16) }
         }
     }
+}
+
+struct RowDivider: View {
+    var body: some View { Palette.line.frame(height: 1).padding(.leading, 16).accessibilityHidden(true) }
+}
+
+/// Row padding shared by everything inside a `RowGroup`.
+extension View {
+    func groupRow() -> some View {
+        padding(.horizontal, 16).padding(.vertical, 8)
+            .frame(maxWidth: .infinity, minHeight: Metrics.row, alignment: .leading)
+    }
+}
+
+struct SwitchRow: View {
+    let title: String
+    var detail: String?
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                if let detail { Text(detail).noteStyle() }
+            }
+        }
+        .toggleStyle(SweepSwitchStyle())
+        .groupRow()
+    }
+}
+
+struct ValueRow: View {
+    let title: String
+    let value: String
+
+    var body: some View {
+        HStack {
+            Text(title)
+            Spacer(minLength: 12)
+            Text(value).foregroundStyle(Palette.sub).monospacedDigit().textSelection(.enabled)
+        }
+        .groupRow()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct LinkRow: View {
+    let title: String
+    let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            ZStack {
-                Circle().fill(Midnight.card)
-                Circle().strokeBorder(color.opacity(phase == .on ? 1 : 0.3), lineWidth: 4)
-                if phase == .starting {
-                    // Only drawn while starting, so nothing animates once the
-                    // connection is up or down.
-                    Circle().inset(by: 2)
-                        .trim(from: 0, to: reduceMotion ? 1 : 0.28)
-                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                        .rotationEffect(.degrees(turning ? 360 : 0))
-                        .animation(reduceMotion ? nil
-                                   : .linear(duration: 1.1).repeatForever(autoreverses: false),
-                                   value: turning)
-                        .onAppear { turning = true }
-                        .onDisappear { turning = false }
-                }
-                Image(systemName: "power")
-                    .font(.system(size: 46, weight: .medium))
-                    .foregroundStyle(color)
+            HStack {
+                Text(title)
+                Spacer(minLength: 12)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Palette.sub).accessibilityHidden(true)
             }
-            .frame(width: 136, height: 136)
-            .shadow(color: phase == .on ? Midnight.good.opacity(0.35) : .clear, radius: 22)
-            .contentShape(Circle())
+            .groupRow().contentShape(.rect)
         }
-        .buttonStyle(OrbPressStyle())
-        .animation(.easeOut(duration: 0.25), value: phase)
+        .buttonStyle(.plain)
     }
 }
 
-private struct OrbPressStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+/// A tick box beside text whose links have to stay clickable, so the text is
+/// not part of the button.
+struct TickRow<Label: View>: View {
+    @Binding var isOn: Bool
+    let name: String
+    @ViewBuilder var label: Label
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Button { isOn.toggle() } label: {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: Metrics.body + 3))
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .accessibilityRepresentation { Toggle(name, isOn: $isOn) }
+            label
+        }
+    }
+}
+
+extension View {
+    /// Text field on a card.
+    func sweepField() -> some View {
+        textFieldStyle(.plain)
+            .padding(.horizontal, 10).frame(minHeight: Metrics.body < 17 ? 30 : 44)
+            .background(Palette.fill, in: .rect(cornerRadius: 8, style: .continuous))
+    }
+}
+
+/// What a list says when there is nothing in it.
+struct EmptyNote<Actions: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder var actions: Actions
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Text(title).fontWeight(.semibold)
+            Text(detail).foregroundStyle(Palette.sub).frame(maxWidth: 320)
+                .fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 8) { actions }.buttonStyle(PillButtonStyle()).padding(.top, 8)
+        }
+        .multilineTextAlignment(.center)
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

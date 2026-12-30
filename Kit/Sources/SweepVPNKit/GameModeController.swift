@@ -141,7 +141,7 @@ public final class GameModeController: @unchecked Sendable {
         lock.unlock()
 
         guard isRegistered else {
-            state = .failed("WARP is not set up yet. Open Settings ▸ WARP setup and press Register.")
+            state = .failed("WARP is not set up yet. Open Settings ▸ Set up again and press Register.")
             return
         }
 
@@ -410,7 +410,7 @@ public final class GameModeController: @unchecked Sendable {
             return "Gaming mode did not get administrator rights, so it could not change routing."
         }
         if line.contains("usque exited during setup") {
-            return "The WARP tunnel would not start. Check Settings ▸ WARP setup."
+            return "The WARP tunnel would not start. Check Settings ▸ Set up again."
         }
         if line.contains("usque would not restart") {
             return "The WARP tunnel kept stopping, so gaming mode turned itself off and put your normal routing back. Turn it on again to reconnect."

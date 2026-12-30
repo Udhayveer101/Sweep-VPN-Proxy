@@ -69,89 +69,96 @@ struct CheckConnectionView: View {
     @StateObject private var model: CheckConnectionModel
     @Environment(\.dismiss) private var dismiss
 
-    /// "Connected for … · … used", or nil when not connected.
-    private let session: @MainActor () -> String?
-    @State private var sessionText: String?
+    /// nil when not connected.
+    private let session: @MainActor () -> SessionSummary?
+    @State private var summary: SessionSummary?
 
     @MainActor init(model: CheckConnectionModel? = nil,
-                    session: @escaping @MainActor () -> String? = { nil }) {
+                    session: @escaping @MainActor () -> SessionSummary? = { nil }) {
         self.session = session
-        _sessionText = State(initialValue: session())
+        _summary = State(initialValue: session())
         _model = StateObject(wrappedValue: model ?? CheckConnectionModel())
     }
 
     var body: some View {
-        VStack(spacing: 20) {
-            HStack {
-                Text("Check connection").font(.headline)
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-            protection
-            if let sessionText {
-                Text(sessionText).font(.callout.monospacedDigit()).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            VStack(spacing: 14) {
-                HStack(spacing: 12) {
-                    figure("Download", downValue, busy: model.speed == .downloading)
-                    figure("Upload", upValue, busy: uploading)
-                }
-                if case .done(_, _, let label) = model.speed {
-                    Text(label).font(.callout).multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Button { model.testSpeed() } label: {
-                    Text(buttonTitle).frame(maxWidth: 220, minHeight: 32)
-                }
-                .buttonStyle(.borderedProminent)
-                .disabled(model.testing)
-                Text((model.expensive ? "You are on mobile data or a hotspot. " : "")
-                     + "A test uses up to 35 MB of data and can make a running game stutter.")
-                    .font(.caption).foregroundStyle(model.expensive ? Midnight.warning : .secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(16)
-            .midnightCard(radius: 14)
-            Spacer(minLength: 0)
+        VStack(spacing: 0) {
+            SheetHeader(title: "Check connection") { dismiss() }
+            ScrollView { content }
         }
-        .padding(24)
         #if os(macOS)
-        .frame(minWidth: 380, minHeight: 430)
+        .frame(minWidth: 420, idealWidth: 440, minHeight: 430, idealHeight: 500)
         #endif
         .onAppear { model.open() }
         .onDisappear { model.close() }
         .task {
             while !Task.isCancelled {
-                sessionText = session()
+                summary = session()
                 try? await Task.sleep(for: .seconds(5))
             }
         }
     }
 
+    /// Everything under the header, without the scroll view, so it can be
+    /// rendered off-screen.
+    var content: some View {
+        VStack(alignment: .leading, spacing: 24) {
+            protection
+            if let summary {
+                RowGroup {
+                    ValueRow(title: "Time connected", value: summary.time)
+                    if let data = summary.data {
+                        RowDivider()
+                        ValueRow(title: "Data used", value: data)
+                    }
+                }
+            }
+            RowGroup(title: "Speed test",
+                     note: (model.expensive ? "You are on mobile data or a hotspot. " : "")
+                         + "A test uses up to 35 MB of data and can make a running game stutter.",
+                     noteColor: model.expensive ? Palette.warning : Palette.sub) {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack(spacing: 12) {
+                        figure("Download", downValue, busy: model.speed == .downloading)
+                        figure("Upload", upValue, busy: uploading)
+                    }
+                    HStack(spacing: 12) {
+                        Text(speedLabel).foregroundStyle(Palette.sub)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        Button(model.speed == .idle ? "Test speed" : "Test again") { model.testSpeed() }
+                            .buttonStyle(PillButtonStyle())
+                            .disabled(model.testing)
+                    }
+                }
+                .padding(16)
+            }
+        }
+        .padding(.horizontal, Metrics.body < 17 ? 20 : 16).padding(.top, 8).padding(.bottom, 24)
+    }
+
     private var protection: some View {
-        let symbol: String, color: Color, title: String, detail: String
+        let phase: SweepShield.Phase, title: String, detail: String
         switch model.phase {
         case .checking:
-            (symbol, color, title, detail) = ("shield", .secondary, "Checking…", " ")
+            (phase, title, detail) = (.connecting, "Checking", "Asking Cloudflare how it sees you.")
         case .unknown:
-            (symbol, color, title, detail) = ("questionmark.circle", Midnight.warning, "Couldn't check",
-                                              "Check your internet, then open this again.")
+            (phase, title, detail) = (.failed, "Could not check", "Check your internet, then open this again.")
         case .known(let trace):
             let country = trace.country.flatMap { Locale.current.localizedString(forRegionCode: $0) }
             let seen = country.map { "Websites see you in \($0)." } ?? "Country unknown."
-            (symbol, color, title, detail) = trace.warp
-                ? ("lock.shield.fill", Midnight.good, "Protected by WARP", "Your IPv4 traffic goes through WARP. \(seen)")
-                : ("shield.slash", Midnight.warning, "Not protected", "Traffic is not going through WARP. \(seen)")
+            (phase, title, detail) = trace.warp
+                ? (.on, "Protected by WARP", "Your IPv4 traffic goes through WARP. \(seen)")
+                : (.off, "Not protected", "Traffic is not going through WARP. \(seen)")
         }
-        return VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 40, weight: .medium)).foregroundStyle(color)
-            Text(title).font(.title2.weight(.semibold))
-            Text(detail).font(.callout).foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
+        return HStack(spacing: 18) {
+            SweepShield(phase: phase, width: Metrics.body < 17 ? 52 : 60)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.system(size: Metrics.body < 17 ? 20 : 24, weight: .semibold)).tracking(-0.3)
+                Text(detail).foregroundStyle(Palette.sub).lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .padding(.horizontal, 4)
         .accessibilityElement(children: .combine)
     }
 
@@ -172,20 +179,29 @@ struct CheckConnectionView: View {
         return nil
     }
 
-    private var buttonTitle: String {
-        if model.testing { return "Testing…" }
-        return model.speed == .idle ? "Test speed" : "Test again"
+    private var speedLabel: String {
+        switch model.speed {
+        case .idle: return "Not measured yet"
+        case .downloading: return "Testing download"
+        case .uploading: return "Testing upload"
+        case .done(_, _, let label): return label
+        }
     }
 
     private func figure(_ title: String, _ mbps: Double?, busy: Bool) -> some View {
-        VStack(spacing: 2) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
-            Text(mbps.map { $0.formatted(.number.precision(.fractionLength($0 < 10 ? 1 : 0))) }
-                 ?? (busy ? "…" : "–"))
-                .font(.system(size: 30, weight: .semibold).monospacedDigit())
-            Text("Mbps").font(.caption).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).foregroundStyle(Palette.sub)
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(mbps.map { $0.formatted(.number.precision(.fractionLength($0 < 10 ? 1 : 0))) } ?? "–")
+                    .font(.system(size: 34, weight: .semibold)).tracking(-0.5).monospacedDigit()
+                    .foregroundStyle(mbps == nil ? Palette.off : Palette.ink)
+                Text("Mbps").foregroundStyle(Palette.sub)
+                if busy { ProgressView().controlSize(.small).padding(.leading, 4) }
+            }
         }
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(mbps.map { "\($0.formatted()) megabits per second" } ?? (busy ? "Testing" : "Not measured"))
     }
 }

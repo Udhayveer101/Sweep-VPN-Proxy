@@ -142,7 +142,7 @@ public final class WarpController: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         guard FileManager.default.fileExists(atPath: configFile.path) else {
-            state = .failed("WARP is not set up yet. Open Settings ▸ WARP setup and press Register.")
+            state = .failed("WARP is not set up yet. Open Settings ▸ Set up again and press Register.")
             record(.error, "noConfig", configFile.path)
             return
         }

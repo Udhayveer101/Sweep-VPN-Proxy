@@ -41,13 +41,12 @@ final class SessionTests: XCTestCase {
 
     func testSessionSummaryText() {
         let now = Date()
-        XCTAssertNil(SessionSummary.text(since: nil, now: now, bytes: 5))
-        XCTAssertEqual(SessionSummary.text(since: now.addingTimeInterval(-20), now: now, bytes: nil),
-                       "Connected for under a minute")
-        XCTAssertEqual(SessionSummary.text(since: now.addingTimeInterval(-72 * 60), now: now, bytes: nil),
-                       "Connected for 1 h 12 min")
-        XCTAssertTrue(SessionSummary.text(since: now.addingTimeInterval(-300), now: now, bytes: 340_000_000)!
-            .hasPrefix("Connected for 5 min · 340"))
+        XCTAssertNil(SessionSummary(since: nil, now: now, bytes: 5))
+        XCTAssertEqual(SessionSummary(since: now.addingTimeInterval(-20), now: now, bytes: nil)?.line, "Under a minute")
+        XCTAssertEqual(SessionSummary(since: now.addingTimeInterval(-72 * 60), now: now, bytes: nil)?.line, "1 h 12 min")
+        let used = SessionSummary(since: now.addingTimeInterval(-300), now: now, bytes: 340_000_000)!
+        XCTAssertEqual(used.time, "5 min")
+        XCTAssertTrue(used.line.hasPrefix("5 min, 340") && used.line.hasSuffix(" used"), used.line)
     }
 
     #if os(macOS)

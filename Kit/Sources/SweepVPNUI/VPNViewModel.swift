@@ -183,7 +183,7 @@ public final class VPNViewModel: ObservableObject {
     public var warpStatusText: String? {
         switch warpState {
         case .stopped: return nil
-        case .starting: return "Starting WARP…"
+        case .starting: return "Starting WARP"
         case .running: return "WARP ready on 127.0.0.1:\(String(options.warpSocksPort)) (SNI \(options.warpSNI))"
         case .failed(let why): return why
         }
@@ -374,7 +374,7 @@ public final class VPNViewModel: ObservableObject {
     public var gameStatusText: String? {
         switch gameState {
         case .stopped:  return nil
-        case .starting: return "Gaming mode starting - this needs your admin password"
+        case .starting: return "Gaming mode is starting. This needs Touch ID or your admin password."
         case .running:  return "Gaming mode on: this Mac's IPv4 internet traffic, games included, goes through WARP"
         case .failed(let why): return why
         }
@@ -502,9 +502,9 @@ public final class VPNViewModel: ObservableObject {
     }
 
     /// Nil when not connected.
-    func sessionSummary() -> String? {
+    func sessionSummary() -> SessionSummary? {
         sampleUsage()
-        return SessionSummary.text(since: connectedSince, now: Date(), bytes: usage.total > 0 ? usage.total : nil)
+        return SessionSummary(since: connectedSince, now: Date(), bytes: usage.total > 0 ? usage.total : nil)
     }
 
     /// Gaming mode owns the routing table; leaving it set after the app quits
@@ -681,8 +681,8 @@ public final class VPNViewModel: ObservableObject {
     }
 
     /// Nil when not connected. Time only: the tunnel's counters are not the app's to read.
-    func sessionSummary() -> String? {
-        SessionSummary.text(since: connectedSince, now: Date(), bytes: nil)
+    func sessionSummary() -> SessionSummary? {
+        SessionSummary(since: connectedSince, now: Date(), bytes: nil)
     }
 
     public func setWarp(enabled: Bool) {
@@ -734,7 +734,7 @@ public final class VPNViewModel: ObservableObject {
     /// latency of the pinned one.
     public var serverSubtitle: String? {
         if isAutomaticSelected {
-            return serverName.map { "Fastest — \($0)" }
+            return serverName.map { "Fastest: \($0)" }
         }
         return rung?.displayName
     }
@@ -744,10 +744,6 @@ public final class VPNViewModel: ObservableObject {
     public var routeDescription: String? {
         guard state.forwardingAllowed, let rung else { return nil }
         return rung == .wireGuardUDP ? nil : "via \(rung.displayName)"
-    }
-
-    public var animateBackdrop: Bool {
-        !ProcessInfo.processInfo.isLowPowerModeEnabled && state.forwardingAllowed
     }
 
     /// Bundle ids the macOS settings pane needs to install/activate extensions.
@@ -1006,7 +1002,7 @@ public final class VPNViewModel: ObservableObject {
     private func noteRungChange(to newRung: ProtocolRung?, connected: Bool) {
         defer { lastSeenRung = connected ? newRung : nil }
         guard connected, let newRung, let old = lastSeenRung, old != newRung else { return }
-        protocolSwitchNote = "Switched to \(newRung.displayName) — the previous route stopped getting through."
+        protocolSwitchNote = "Switched to \(newRung.displayName) because the previous route stopped getting through."
         protocolNoteClearTask?.cancel()
         protocolNoteClearTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(6))
@@ -1419,7 +1415,7 @@ public final class VPNViewModel: ObservableObject {
         }
         for result in results { relayProbes[result.id] = result.probe }
         let reachable = results.filter { $0.probe.lossFraction < 1 }.count
-        relayStatus = "Measured \(results.count) relays — \(reachable) answered"
+        relayStatus = "Measured \(results.count) relays, \(reachable) answered"
         log.record(phase: "relay", level: reachable == 0 ? .error : .info, kind: "probed",
                    detail: String(format: "%d of %d answered in %.1fs",
                                   reachable, results.count, Date().timeIntervalSince(started)))

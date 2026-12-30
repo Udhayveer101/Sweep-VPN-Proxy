@@ -73,7 +73,7 @@ final class GameModeTests: XCTestCase {
         XCTAssertTrue(GameModeController.reason(for: "gamemode: FATAL not running as root")
                         .contains("administrator"))
         XCTAssertTrue(GameModeController.reason(for: "gamemode: FATAL usque exited during setup")
-            .contains("WARP setup"))
+            .contains("Set up again"))
         XCTAssertTrue(GameModeController.reason(for: "gamemode: FATAL tunnel interface never came up")
             .contains("Try again"))
     }

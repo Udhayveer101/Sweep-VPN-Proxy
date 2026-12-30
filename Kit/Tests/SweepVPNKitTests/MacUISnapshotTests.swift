@@ -86,6 +86,22 @@ final class MacUISnapshotTests: XCTestCase {
         return image
     }
 
+    /// A screen as it looks in its window, in light and in dark.
+    func renderBoth(_ view: some View, size: CGSize, name: String) throws -> NSImage {
+        func shot(_ appearance: NSAppearance.Name, _ scheme: ColorScheme, _ suffix: String) throws -> NSImage {
+            var image: Result<NSImage, Error>!
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                image = Result { try render(view.sweepPage().environment(\.colorScheme, scheme),
+                                            size: size, name: name + suffix) }
+            }
+            return try image.get()
+        }
+        let light = try shot(.aqua, .light, "")
+        let dark = try shot(.darkAqua, .dark, "-dark")
+        XCTAssertNotEqual(try pixels(of: light), try pixels(of: dark), "\(name) ignores dark mode")
+        return light
+    }
+
     func testMenuBarHomeRendersInEveryImportantState() throws {
         let states: [(String, TunnelState, ProtocolRung?, Presentation.Quality?)] = [
             ("home-disconnected", .disconnected, nil, nil),
@@ -102,7 +118,7 @@ final class MacUISnapshotTests: XCTestCase {
                 XCTAssertEqual(model.routeDescription == nil, rung == .wireGuardUDP,
                                "a fallback route must be named on screen")
             }
-            try render(HomeView(model: model), size: CGSize(width: 380, height: 460), name: name)
+            _ = try renderBoth(HomeView(model: model), size: CGSize(width: 420, height: 620), name: name)
         }
     }
 
@@ -130,13 +146,23 @@ final class MacUISnapshotTests: XCTestCase {
         XCTAssertEqual(pinned.id, "home-1")
     }
 
-    /// Settings uses `.formStyle(.grouped)`, which does not lay out in an
-    /// off-screen render pass, so this is NOT a visual check — it only proves the
-    /// view and its macOS-only section construct.
-    func testSettingsConstructs() throws {
+    func testSettingsRenders() throws {
         let model = makeModel(state: .disconnected, servers: servers())
-        _ = SettingsView(model: model).body
-        _ = MacSettingsSection(model: model, showsConnectionToggles: true).body
+        _ = try renderBoth(VStack(spacing: 0) {
+            SheetHeader(title: "Settings") {}
+            SettingsView(model: model).content
+            Spacer(minLength: 0)
+        }, size: CGSize(width: 440, height: 600), name: "settings")
+        _ = try renderBoth(MacSettingsSection(model: model, showsConnectionToggles: true).padding(20),
+                           size: CGSize(width: 440, height: 260), name: "settings-general")
+    }
+
+    func testRemainingSheetsRender() throws {
+        let model = makeModel(state: .disconnected, servers: servers())
+        let size = CGSize(width: 560, height: 520)
+        _ = try renderBoth(ConnectionLogView(model: model), size: size, name: "log-empty")
+        _ = try renderBoth(PublicRelayPickerView(model: model), size: size, name: "relays-empty")
+        _ = try renderBoth(ServerPickerView(model: model).content, size: size, name: "servers")
     }
 
     /// Gaming mode is the only way to connect. The test host has no bundled
@@ -173,17 +199,14 @@ final class MacUISnapshotTests: XCTestCase {
         let model = makeModel(state: .disconnected, servers: servers())
         model.warpRegistered = true
         func shot(_ name: String) throws -> NSImage {
-            try render(ProxyHomePanel(model: model).padding(24)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(Color.black).environment(\.colorScheme, .dark),
-                       size: CGSize(width: 460, height: 420), name: name)
+            try renderBoth(ProxyHomePanel(model: model), size: CGSize(width: 420, height: 592), name: name)
         }
         let idle = try shot("proxy-home-idle")
         model.gameState = .starting
         _ = try shot("proxy-home-starting")
         model.gameState = .running
         let gaming = try shot("proxy-home-gaming")
-        model.gameState = .failed("The WARP tunnel would not start. Check Settings ▸ WARP setup.")
+        model.gameState = .failed("The WARP tunnel would not start. Check Settings ▸ Set up again.")
         _ = try shot("proxy-home-failed")
         XCTAssertNotEqual(try pixels(of: idle), try pixels(of: gaming),
                           "the panel does not follow the connection state")
@@ -193,10 +216,10 @@ final class MacUISnapshotTests: XCTestCase {
         func shot(_ name: String, _ set: (CheckConnectionModel) -> Void) throws -> NSImage {
             let model = CheckConnectionModel()
             set(model)
-            return try render(CheckConnectionView(model: model, session: { "Connected for 1 h 12 min · 340 MB used" })
-                                .background(Color.black)
-                                .environment(\.colorScheme, .dark),
-                              size: CGSize(width: 420, height: 460), name: name)
+            let now = Date()
+            return try renderBoth(CheckConnectionView(model: model, session: {
+                SessionSummary(since: now.addingTimeInterval(-72 * 60), now: now, bytes: 340_000_000)
+            }).content, size: CGSize(width: 440, height: 500), name: name)
         }
         let checking = try shot("check-checking") { _ in }
         let protected = try shot("check-protected") {
@@ -210,7 +233,13 @@ final class MacUISnapshotTests: XCTestCase {
 
     func testOnboardingRenders() throws {
         let model = makeModel(state: .disconnected, servers: servers())
-        try render(OnboardingView(model: model), size: CGSize(width: 460, height: 640), name: "onboarding")
+        _ = try renderBoth(OnboardingView(model: model), size: CGSize(width: 440, height: 640), name: "onboarding")
+        // The steps are in a scroll view, which an off-screen render leaves out.
+        for registered in [false, true] {
+            model.warpRegistered = registered
+            _ = try renderBoth(WarpSetupGuide(model: model, close: {}).page.content,
+                               size: CGSize(width: 440, height: 640), name: "setup-\(registered)")
+        }
     }
 }
 #endif

@@ -52,17 +52,22 @@ struct DropWatch: Equatable {
     }
 }
 
-enum SessionSummary {
-    /// "Connected for 1 h 12 min · 340 MB used", or nil when not connected.
-    static func text(since: Date?, now: Date, bytes: UInt64?) -> String? {
+/// How long this connection has been up and what it has carried.
+struct SessionSummary: Equatable {
+    var time: String
+    var data: String?
+
+    /// "1 h 12 min, 340 MB used"
+    var line: String { data.map { "\(time), \($0) used" } ?? time }
+
+    /// nil when not connected.
+    init?(since: Date?, now: Date, bytes: UInt64?) {
         guard let since else { return nil }
         let minutes = max(0, Int(now.timeIntervalSince(since) / 60))
-        let time = minutes < 1 ? "under a minute"
+        time = minutes < 1 ? "Under a minute"
             : minutes < 60 ? "\(minutes) min"
             : "\(minutes / 60) h \(minutes % 60) min"
-        guard let bytes else { return "Connected for \(time)" }
-        let data = ByteCountFormatter.string(fromByteCount: Int64(clamping: bytes), countStyle: .file)
-        return "Connected for \(time) · \(data) used"
+        data = bytes.map { ByteCountFormatter.string(fromByteCount: Int64(clamping: $0), countStyle: .file) }
     }
 }
 

@@ -55,22 +55,22 @@ func TestDropAlertIgnoresSleep(t *testing.T) {
 	}
 }
 
-func TestSessionText(t *testing.T) {
+func TestSummarize(t *testing.T) {
 	now := time.Now()
 	for _, c := range []struct {
 		ago   time.Duration
 		bytes uint64
-		want  string
+		want  sessionInfo
 	}{
-		{20 * time.Second, 0, "Connected for under a minute"},
-		{5 * time.Minute, 340_000_000, "Connected for 5 min · 340 MB used"},
-		{72 * time.Minute, 2_400_000_000, "Connected for 1 h 12 min · 2.4 GB used"},
+		{20 * time.Second, 0, sessionInfo{"Under a minute", ""}},
+		{5 * time.Minute, 340_000_000, sessionInfo{"5 min", "340 MB"}},
+		{72 * time.Minute, 2_400_000_000, sessionInfo{"1 h 12 min", "2.4 GB"}},
 	} {
-		if got := sessionText(now.Add(-c.ago), now, c.bytes); got != c.want {
+		if got := *summarize(now.Add(-c.ago), now, c.bytes); got != c.want {
 			t.Errorf("got %q, want %q", got, c.want)
 		}
 	}
-	if sessionText(time.Time{}, now, 5) != "" {
+	if summarize(time.Time{}, now, 5) != nil {
 		t.Error("text while not connected")
 	}
 }

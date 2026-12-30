@@ -9,7 +9,7 @@ TEAM   ?= $(shell sed -n 's/^[[:space:]]*DEVELOPMENT_TEAM[[:space:]]*=[[:space:]
 CRATE  := DataPlane/sweepwg
 TARGETS := aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios aarch64-apple-darwin x86_64-apple-darwin
 
-.PHONY: deps-mac config dataplane warp-ios test test-go soak project ios ios-ipa macos install-macos bundle-warp release
+.PHONY: deps-mac config dataplane warp-ios test test-go soak project ios ios-ipa macos install-macos bundle-warp notarize-macos release
 
 # First thing to run after cloning. Creates the gitignored file that holds your
 # team, your pinned key and your own Worker.
@@ -59,37 +59,43 @@ ios: project
 	xcodebuild -project SweepVPN.xcodeproj -scheme SweepVPN-iOS -sdk iphonesimulator ARCHS=arm64 \
 	  -destination 'generic/platform=iOS Simulator' CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO build
 
-# NetworkExtension entitlements cannot be ad-hoc signed: xcodebuild rejects the
-# build outright ("entitlements that require signing with a development
-# certificate"), and even if it did not, the system-extension daemon refuses an
-# unsigned bundle. This is the real cause of the "permission denied" at connect
-# time, so the macOS target signs for real.
+# The Mac app people actually run: the WARP-only target the releases ship, signed
+# with the same Developer ID, so a test install is the app users get and the
+# keychain does not see a stranger. The SweepVPN-macOS target is the old server
+# build. Never install it: its kill switch holds all traffic when its server
+# config is missing or expired, which cut this Mac off the internet once.
+MAC_APP := build/mac/Build/Products/Release/Sweep VPN.app
+SIGN_ID ?= $(shell security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*($(TEAM))\)"$$/\1/p' | head -1)
+
 macos: project
-	xcodebuild -project SweepVPN.xcodeproj -scheme SweepVPN-macOS -destination 'platform=macOS' \
-	  -allowProvisioningUpdates CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM=$(TEAM) build
+	@[ -n "$(SIGN_ID)" ] || { echo "no Developer ID Application identity for team $(TEAM)" >&2; exit 1; }
+	xcodebuild -project SweepVPN.xcodeproj -scheme SweepVPN-macOS-Direct -configuration Release \
+	  -destination 'platform=macOS' -derivedDataPath build/mac \
+	  CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="$(SIGN_ID)" DEVELOPMENT_TEAM=$(TEAM) \
+	  SWEEP_TUNNEL_URL= SWEEP_TUNNEL_TOKEN= SWEEP_RELAY_MIRROR_URL= \
+	  OTHER_CODE_SIGN_FLAGS=--timestamp CODE_SIGN_INJECT_BASE_ENTITLEMENTS=NO build
 
-# Install where OSSystemExtensionManager will accept it. Activation requests
-# from an app outside /Applications are rejected before they reach the daemon.
 # usque and gaming mode's script ship inside the app; see Tools/bundle-warp.sh.
-# Signed with the development identity so the bundle stays valid.
-# Whichever development identity this Mac holds. Set SIGN_ID yourself if you
-# have more than one and want a particular certificate.
-SIGN_ID ?= $(shell security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: .*\)"/\1/p' | head -1)
-
+# usque is built from the current patches every time, as the release does: a
+# stale copy lacks the commands gamemode.sh calls and exits during setup.
 bundle-warp:
-	@APP=$$(xcodebuild -project SweepVPN.xcodeproj -scheme SweepVPN-macOS \
-	    -destination 'platform=macOS' -showBuildSettings 2>/dev/null \
-	    | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{d=$$2} / FULL_PRODUCT_NAME /{n=$$2} END{print d"/"n}'); \
-	  ./Tools/bundle-warp.sh "$$APP" "$(SIGN_ID)"
+	Tools/usque/build.sh build/usque
+	USQUE=build/usque SIGN_TIMESTAMP=--timestamp ./Tools/bundle-warp.sh "$(MAC_APP)" "$(SIGN_ID)"
 
-install-macos: macos bundle-warp
-	@APP=$$(xcodebuild -project SweepVPN.xcodeproj -scheme SweepVPN-macOS \
-	    -destination 'platform=macOS' -showBuildSettings 2>/dev/null \
-	    | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{d=$$2} / FULL_PRODUCT_NAME /{n=$$2} END{print d"/"n}'); \
-	  echo "installing $$APP -> /Applications"; \
-	  rm -rf "/Applications/$$(basename $$APP)"; \
-	  cp -R "$$APP" /Applications/; \
-	  codesign -dv "/Applications/$$(basename $$APP)" 2>&1 | head -3
+# macOS offers Touch ID in the admin prompt only to a notarized app; any other
+# gets the password field alone. Uploads to Apple's notary, publishes nothing.
+# Same App Store Connect key as Tools/release-ios-testflight.sh.
+ASC_KEY_ID ?= $(shell sed -n 's/^ASC_KEY=.*:-\(.*\)}"$$/\1/p' Tools/release-ios-testflight.sh)
+ASC_ISSUER_ID ?= $(shell sed -n 's/^ASC_ISSUER=.*:-\(.*\)}"$$/\1/p' Tools/release-ios-testflight.sh)
+ASC_KEY_PATH ?= $(HOME)/.appstoreconnect/private_keys/AuthKey_$(ASC_KEY_ID).p8
+notarize-macos:
+	ditto -c -k --keepParent "$(MAC_APP)" build/mac/notarize.zip
+	xcrun notarytool submit build/mac/notarize.zip --wait \
+	  --key "$(ASC_KEY_PATH)" --key-id "$(ASC_KEY_ID)" --issuer "$(ASC_ISSUER_ID)"
+	xcrun stapler staple "$(MAC_APP)"
+
+install-macos: macos bundle-warp notarize-macos
+	Tools/install-macos.sh "$(MAC_APP)"
 
 # Signed + notarized DMG, built on this Mac like Sweep's releases. Uses the
 # Developer ID identity in the login keychain and the `sweep-notary` notarytool

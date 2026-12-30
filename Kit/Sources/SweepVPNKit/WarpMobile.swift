@@ -49,7 +49,7 @@ public final class WarpController: @unchecked Sendable {
     public func start(onState: @escaping @Sendable (State) -> Void) {
         self.onState = onState
         guard WarpRegistration.isRegistered() else {
-            onState(.failed("WARP is not set up yet. Open Settings ▸ WARP setup and press Register."))
+            onState(.failed("WARP is not set up yet. Open Settings ▸ Set up again and press Register."))
             return
         }
         onState(.starting)

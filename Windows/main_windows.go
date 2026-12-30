@@ -51,7 +51,7 @@ type app struct {
 	warpMsg   string
 
 	gameOn    bool   // the user wants gaming mode
-	gameState string // stopped | starting | running | failed
+	gameState string // stopped | starting | running | failed | stopping
 	gameMsg   string
 	gameBusy  bool
 	gameGW    string
@@ -393,6 +393,7 @@ func (a *app) setGameMode(on bool) {
 	}
 	a.gameBusy = true
 	a.mu.Unlock()
+	a.changed() // answer the click now; the rest can take seconds
 	defer func() {
 		a.mu.Lock()
 		a.gameBusy = false
@@ -436,12 +437,20 @@ func (a *app) setGameMode(on bool) {
 func (a *app) stopGame() {
 	a.mu.Lock()
 	was := a.gameOn
-	a.gameOn, a.gameState, a.gameMsg = false, "stopped", ""
+	a.gameOn, a.gameState, a.gameMsg = false, "stopping", ""
 	a.since = time.Time{}
 	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		if !a.gameOn {
+			a.gameState = "stopped"
+		}
+		a.mu.Unlock()
+	}()
 	if !was {
 		return
 	}
+	a.changed()
 	a.logf("gaming mode off: disconnect requested")
 	a.warp.Stop()
 	a.warp.SetMode(false, "0", a.sni(), "")
@@ -648,7 +657,7 @@ func (a *app) statusLine() (title string, r, g, b byte) {
 		case "failed":
 			return "Problem: " + a.gameMsg, 255, 59, 48
 		}
-		return "Gaming mode starting…", 255, 159, 10
+		return "Connecting", 255, 159, 10
 	}
 	if !a.registered() {
 		return "WARP is not set up", 140, 140, 140
@@ -656,11 +665,11 @@ func (a *app) statusLine() (title string, r, g, b byte) {
 	switch a.warpState {
 	case Running:
 		if a.proxyOn {
-			return "Connected — apps that use the Windows proxy go through WARP", 52, 199, 89
+			return "Connected: apps that use the Windows proxy go through WARP", 52, 199, 89
 		}
 		return fmt.Sprintf("WARP ready on 127.0.0.1:%d (SNI %s)", proxyPort, a.sni()), 52, 199, 89
 	case Starting:
-		return "Connecting to WARP… (SNI " + a.sni() + ")", 255, 159, 10
+		return "Connecting to WARP (SNI " + a.sni() + ")", 255, 159, 10
 	case Failed:
 		return "Problem: " + a.warpMsg, 255, 59, 48
 	}
@@ -672,7 +681,7 @@ func (a *app) statusLine() (title string, r, g, b byte) {
 func (a *app) changed() {
 	title, r, g, b := a.statusLine()
 	systray.SetIcon(icon(r, g, b))
-	systray.SetTooltip(truncate("Sweep VPN — "+title, 120))
+	systray.SetTooltip(truncate("Sweep VPN: "+title, 120))
 	a.mStatus.SetTitle(truncate(title, 90))
 	a.mu.Lock()
 	game, update := a.gameOn, a.update

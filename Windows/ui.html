@@ -5,353 +5,271 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
 <title>Sweep VPN</title>
 <!--
-  The Windows window, drawn to match the Mac app (Kit/Sources/SweepVPNUI:
-  HomeView.ProxyHomePanel, Theme.swift, SettingsView, WarpSetupGuide, ConnectionLogView).
+  The Windows window, laid out like the Mac app (Kit/Sources/SweepVPNUI: HomeView,
+  Theme, Palette, SweepShield, SettingsView, WarpSetupGuide, CheckConnectionView).
   Everything is local: no network, no fonts, no images outside this file.
   Go owns all state and pushes it with render(); every control calls back
   through sweep(action, arg) and never changes state on its own.
 -->
 <style>
-/* Midnight, the app's one look on every platform (Kit/Sources/SweepVPNUI/Theme.swift):
-   true black, dark grey surfaces, blue for what you can press, green for "protected". */
+/* Palette.swift. Neutral; green and red are kept for the connection itself. */
 :root {
-  color-scheme: dark;
-  --bg: #000; --card: #1c1c1e; --sheet: #000; --row: #1c1c1e; --raised: #2c2c2e;
-  --text: #f5f5f7; --secondary: #98989d; --tertiary: #636366; --sep: rgba(255,255,255,.12);
-  --accent: #0a84ff; --green: #30d158; --red: #ff453a; --orange: #ff9f0a;
-  --tint: transparent; --field: #2c2c2e;
+  color-scheme: light dark;
+  --page: #f5f5f7; --card: #fff; --fill: #e8e8ed; --line: #e3e3e8; --off: #8e8e93;
+  --ink: #1d1d1f; --on-ink: #fff; --sub: #6e6e73; --danger: #d70015; --warning: #b25000;
 }
+@media (prefers-color-scheme: dark) { :root {
+  --page: #1c1c1e; --card: #2c2c2e; --fill: #3a3a3c; --line: #3a3a3c; --off: #8e8e93;
+  --ink: #f5f5f7; --on-ink: #1d1d1f; --sub: #a1a1a6; --danger: #ff6961; --warning: #ffb340;
+} }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body {
-  font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  color: var(--text); background: var(--bg); overflow: hidden;
+  font: 13px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color: var(--ink); background: var(--page); overflow: hidden;
   -webkit-user-select: none; user-select: none; cursor: default;
 }
+h1, h2, h3, p { margin: 0; font: inherit; }
+button, input, select { font: inherit; color: inherit; }
+button { background: none; border: 0; padding: 0; cursor: pointer; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible,
+.switch input:focus-visible + i { outline: 2px solid var(--ink); outline-offset: 2px; }
 .selectable { -webkit-user-select: text; user-select: text; cursor: text; }
-/* Backdrop: the state tint as a hint, static (an animated blur costs GPU on an always-visible window). */
-#backdrop { position: fixed; inset: 0; background:
-  linear-gradient(135deg, var(--tint) 0%, transparent 55%, var(--tint) 130%); opacity: .14; pointer-events: none; }
-body.neutral #backdrop { opacity: .06; }
-#home { position: relative; height: 100%; display: flex; flex-direction: column; align-items: center; padding: 24px; gap: 20px; }
-header { width: 100%; display: flex; align-items: center; gap: 14px; }
-header h1 { font-size: 13px; font-weight: 600; margin: 0; flex: 1; }
-.icon-btn { background: none; border: 0; padding: 4px; color: var(--text); border-radius: 6px; cursor: pointer; line-height: 0; }
-.icon-btn:hover { background: var(--sep); }
-.icon-btn:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
-.spacer { flex: 1; }
-.panel { width: 100%; max-width: 420px; display: flex; flex-direction: column; align-items: center; gap: 22px; text-align: center; }
-.headline { font-size: 26px; font-weight: 600; letter-spacing: -.2px; }
-.detail { font-size: 14px; color: var(--secondary); min-height: 40px; margin-top: 6px; }
-/* The power orb (Theme.swift PowerOrb): the ring is the connection state. */
-.orb { position: relative; width: 136px; height: 136px; border-radius: 50%; border: 0; padding: 0; cursor: pointer;
-  background: var(--card); color: var(--secondary); display: grid; place-items: center;
-  box-shadow: inset 0 0 0 4px color-mix(in srgb, currentColor 30%, transparent);
-  transition: transform .12s ease-out, color .25s ease-out, box-shadow .25s ease-out; }
-.orb:active { transform: scale(.95); }
-.orb:disabled { cursor: default; opacity: .6; }
-.orb svg { width: 50px; height: 50px; stroke-width: 2; }
-.orb.starting { color: var(--accent); }
-.orb.on { color: var(--green); box-shadow: inset 0 0 0 4px currentColor, 0 0 44px color-mix(in srgb, var(--green) 35%, transparent); }
-.orb .arc { position: absolute; inset: 2px; border-radius: 50%; border: 4px solid transparent; border-top-color: currentColor; display: none; }
-.orb.starting .arc { display: block; animation: spin 1.1s linear infinite; }
-.tertiary { font-size: 12px; color: var(--tertiary); }
-.caption { font-size: 12px; color: var(--secondary); }
-.caption2 { font-size: 11px; color: var(--secondary); }
-.error { color: var(--red); }
-.good { color: var(--green); }
-.banner { width: 100%; max-width: 420px; display: flex; align-items: center; gap: 12px; padding: 10px 14px;
-  background: var(--card); border-radius: 12px; }
-.banner .text { flex: 1; text-align: left; }
-.banner b { font-weight: 500; }
-button.primary { width: 100%; min-height: 44px; border: 0; border-radius: 10px; font: 600 15px/1 inherit; font-family: inherit;
-  color: #fff; background: var(--accent); cursor: pointer; transition: filter .15s; }
-button.primary:hover { filter: brightness(1.08); }
-button.primary:active { filter: brightness(.92); }
-button.primary.stop { background: var(--red); }
-button.primary.small { width: auto; min-height: 30px; padding: 0 18px; font-size: 13px; }
-button.primary:disabled { opacity: .45; cursor: default; filter: none; }
-button.plain { background: none; border: 0; color: var(--secondary); font: inherit; cursor: pointer; padding: 4px 6px; }
-button.link { background: none; border: 0; color: var(--accent); font: inherit; cursor: pointer; padding: 0; }
-button.bordered { background: var(--raised); color: var(--text); border: 1px solid var(--sep); border-radius: 6px;
-  font: inherit; padding: 4px 12px; cursor: pointer; }
-button.bordered:hover { filter: brightness(1.15); }
-button.bordered:disabled { opacity: .45; cursor: default; }
-.errrow { width: 100%; max-width: 420px; display: flex; gap: 8px; align-items: flex-start; padding: 12px;
-  background: var(--card); border-radius: 12px; text-align: left; font-size: 12px; }
-.errrow svg { color: var(--orange); flex: none; width: 16px; height: 16px; }
-.errrow .msg { flex: 1; }
-.spin { width: 14px; height: 14px; border: 2px solid var(--sep); border-top-color: var(--secondary);
-  border-radius: 50%; animation: spin .8s linear infinite; display: inline-block; vertical-align: middle; }
-@keyframes spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) {
-  .spin { animation-duration: 3s; }
-  .orb.starting .arc { animation: none; border-color: currentColor; }
-}
-
-/* Sheets: slide over the home screen like a macOS sheet. */
-.sheet-wrap { position: fixed; inset: 0; background: rgba(0,0,0,.25); display: none; align-items: stretch; justify-content: center; }
-.sheet-wrap.open { display: flex; }
-.sheet { background: var(--sheet); width: 100%; display: flex; flex-direction: column; box-shadow: 0 10px 40px rgba(0,0,0,.3); }
-.sheet-bar { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--sep); }
-.sheet-bar h2 { flex: 1; text-align: center; font-size: 13px; font-weight: 600; margin: 0; }
-.sheet-bar .left, .sheet-bar .right { width: 64px; }
-.sheet-bar .right { text-align: right; }
-.sheet-body { flex: 1; overflow-y: auto; padding: 16px 20px 24px; }
-.sheet-foot { display: flex; align-items: center; gap: 10px; padding: 14px 16px; border-top: 1px solid var(--sep); }
-.sheet-foot .caption { flex: 1; }
-/* Grouped form (SwiftUI .formStyle(.grouped)). */
-.section-title { font-size: 12px; font-weight: 600; color: var(--secondary); margin: 18px 4px 6px; }
-.section-title:first-child { margin-top: 2px; }
-.group { background: var(--row); border-radius: 10px; border: 1px solid var(--sep); }
-.group > .r { padding: 9px 12px; display: flex; align-items: center; gap: 10px; min-height: 36px; }
-.group > .r + .r { border-top: 1px solid var(--sep); }
-.group > .r.col { flex-direction: column; align-items: stretch; gap: 6px; }
-.r .label { flex: 1; }
-.r .value { color: var(--secondary); text-align: right; }
-.foot { font-size: 11.5px; color: var(--secondary); line-height: 1.45; }
-/* macOS-style switch */
-.switch { position: relative; width: 32px; height: 18px; flex: none; }
-.switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; cursor: pointer; z-index: 1; }
-.switch i { position: absolute; inset: 0; background: rgba(120,120,128,.32); border-radius: 9px; transition: background .15s; }
-.switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
-  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: transform .15s; }
-.switch input:checked + i { background: var(--accent); }
-.switch input:checked + i::after { transform: translateX(14px); }
-.switch input:disabled { cursor: default; }
-.switch input:disabled + i { opacity: .45; }
-.switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
-select, input[type=text], input[type=password] { font: inherit; color: var(--text); background: var(--field);
-  border: 1px solid var(--sep); border-radius: 6px; padding: 4px 8px; }
-input.mono, .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
-input[type=text], input[type=password] { width: 100%; }
-input:disabled, select:disabled { opacity: .5; }
-details.advanced summary { color: var(--secondary); list-style-position: inside; margin-top: 18px; cursor: pointer; }
-/* Check connection */
-.verdict { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; margin: 8px 0 20px; }
-.verdict svg { width: 46px; height: 46px; color: var(--secondary); }
-.verdict svg.on { color: var(--green); }
-.verdict svg.off, .verdict svg.unknown { color: var(--orange); }
-.verdict .headline { font-size: 20px; }
-.verdict .detail { margin: 0; min-height: 40px; }
-.meter { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 16px; border-radius: 14px;
-  background: var(--card); text-align: center; }
-.figures { display: flex; width: 100%; }
-.figures > div { flex: 1; display: flex; flex-direction: column; }
-.figures b { font-size: 30px; font-weight: 600; font-variant-numeric: tabular-nums; }
-/* Setup guide steps */
-.step { display: flex; gap: 12px; padding: 14px; border-radius: 12px; background: var(--card); margin-bottom: 14px; align-items: flex-start; }
-.step .num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
-  font-size: 11px; font-weight: 700; color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
-.step .num.done { background: var(--green); color: #fff; }
-.step .num.done svg { width: 12px; height: 12px; stroke-width: 3; }
-.step h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
-.step .body { flex: 1; font-size: 13px; display: flex; flex-direction: column; gap: 8px; }
-.guide-head { margin-bottom: 18px; }
-.guide-head svg { width: 38px; height: 38px; color: var(--green); }
-.guide-head h2 { font-size: 20px; margin: 6px 0 2px; font-weight: 600; }
-details summary { cursor: pointer; color: var(--accent); }
-details[open] summary { margin-bottom: 8px; }
-label.check { display: flex; gap: 8px; align-items: flex-start; }
-label.check input { margin-top: 3px; }
-code { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; background: var(--sep); padding: 0 4px; border-radius: 4px; }
-pre.log { margin: 0; font: 11.5px/1.45 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
+.sub { color: var(--sub); }
+.note { font-size: 12px; color: var(--sub); }
+.note.warn { color: var(--warning); }
+.error { color: var(--danger); }
 .hidden { display: none !important; }
+canvas { display: block; }
+
+.pill { min-height: 30px; padding: 0 18px; border-radius: 999px; background: var(--fill); font-weight: 600; white-space: nowrap; }
+.pill.solid { background: var(--ink); color: var(--on-ink); }
+.pill.main { width: 220px; min-height: 40px; font-size: 14px; }
+.pill:active, .text-btn:active { opacity: .7; }
+.pill:disabled { opacity: .4; cursor: default; }
+.text-btn { min-height: 44px; padding: 0 12px; font-weight: 500; }
+.text-btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.link { text-decoration: underline; text-underline-offset: 2px; }
+
+/* Home */
+#home { height: 100%; display: flex; flex-direction: column; align-items: center; padding: 0 16px 12px; }
+#home > header { width: 100%; height: 52px; flex: none; display: flex; align-items: center; padding-left: 4px; }
+#home > header h1 { flex: 1; font-weight: 600; }
+.gear { width: 36px; height: 36px; border-radius: 8px; display: grid; place-items: center; }
+.gear:hover { background: var(--fill); }
+.gear svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.banner { width: 100%; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 16px; margin-bottom: 8px;
+  background: var(--card); border-radius: 12px; }
+.banner .text { flex: 1; }
+.banner b { font-weight: 500; }
+.gap { flex: 0 1 64px; min-height: 12px; }
+.rest { flex: 1; min-height: 12px; }
+#words { min-height: 150px; padding-top: 34px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+#headline { font: 600 26px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.015em; }
+#live { font-size: 14px; font-variant-numeric: tabular-nums; }
+#detail { max-width: 310px; color: var(--sub); }
+#links { display: flex; gap: 8px; }
+
+/* Sheets cover the window, as a page of their own. */
+.sheet { position: fixed; inset: 0; background: var(--page); display: none; flex-direction: column; }
+.sheet.open { display: flex; }
+.sheet > header { flex: none; display: flex; align-items: center; gap: 8px; padding: 14px 20px; }
+.sheet > header h2 { flex: 1; font-size: 17px; font-weight: 600; }
+.body { flex: 1; overflow-y: auto; padding: 4px 20px 24px; display: flex; flex-direction: column; gap: 24px; }
+.body > * { flex: none; }
+.sheet > footer { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 24px; }
+
+/* A titled group of rows on a card. */
+.group > h3 { font-weight: 600; padding: 0 16px 8px; }
+.group > p { padding: 8px 16px 0; }
+.card { background: var(--card); border-radius: 12px; overflow: hidden; }
+.row { min-height: 44px; padding: 8px 16px; display: flex; align-items: center; gap: 20px; position: relative; width: 100%; text-align: left; }
+.row > :first-child { flex: 1; }
+.row + .row::before, .step + .step::before { content: ""; position: absolute; top: 0; left: 16px; right: 0; height: 1px; background: var(--line); }
+button.row:hover { background: color-mix(in srgb, var(--fill) 45%, transparent); }
+button.row:focus-visible { outline-offset: -2px; border-radius: 12px; }
+.row .chev { width: 7px; height: 12px; fill: none; stroke: var(--sub); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.row .value { color: var(--sub); font-variant-numeric: tabular-nums; }
+.row .note { display: block; margin-top: 2px; }
+.row .buttons { display: flex; gap: 8px; }
+
+.switch { position: relative; width: 38px; height: 22px; flex: none; }
+.switch input { opacity: 0; width: 100%; height: 100%; margin: 0; position: absolute; cursor: pointer; z-index: 1; }
+.switch i { position: absolute; inset: 0; background: var(--off); border-radius: 11px; transition: background .16s ease-out; }
+.switch i::after { content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
+  background: #fff; transition: transform .16s ease-out; }
+.switch input:checked + i { background: var(--ink); }
+.switch input:checked + i::after { transform: translateX(16px); background: var(--on-ink); }
+
+input[type=text], input[type=password], select { min-height: 30px; border: 0; border-radius: 8px; padding: 0 10px; background: var(--fill); }
+input[type=text], input[type=password] { width: 100%; }
+input::placeholder { color: var(--sub); }
+.row select, .row input[type=text] { flex: 0 1 200px; min-width: 0; }
+input:disabled, select:disabled { opacity: .5; }
+
+/* Check connection */
+.verdict { display: flex; align-items: center; gap: 18px; padding: 4px; }
+.verdict h3 { font: 600 20px/1.3 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.01em; }
+.speed { padding: 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px 12px; }
+.speed b { font: 600 34px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.015em; font-variant-numeric: tabular-nums; }
+.speed b.none { color: var(--off); }
+.speed .act { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+
+/* Setup guide */
+.guide { padding-top: 32px; }
+.guide .top { padding: 0 4px; }
+.guide .top h2 { font: 600 26px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; letter-spacing: -.015em; margin: 20px 0 8px; }
+.step { position: relative; display: flex; gap: 12px; padding: 16px; }
+.num { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 600; background: var(--fill); }
+.num.done { background: var(--ink); color: var(--on-ink); font-size: 0; }
+.num.done::after { content: ""; width: 10px; height: 5px; border: solid; border-width: 0 0 2px 2px; transform: translateY(-1px) rotate(-45deg); }
+.step > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 10px; align-items: flex-start; color: var(--sub); }
+.step h3 { font-weight: 600; color: var(--ink); line-height: 24px; margin-bottom: -6px; }
+.step details { width: 100%; }
+.step summary { cursor: pointer; }
+.step details > div { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; align-items: flex-start; }
+label.check { display: flex; gap: 8px; align-items: flex-start; color: var(--ink); }
+label.check input { width: 15px; height: 15px; margin: 2px 0 0; accent-color: var(--ink); }
+
+#logCard { flex: 1; overflow-y: auto; margin: 0 16px; }
+#logText { margin: 0; padding: 14px 16px; font: 12px/1.5 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 </style>
 </head>
-<body class="neutral">
-<div id="backdrop"></div>
-
+<body>
 <main id="home">
   <header>
     <h1>Sweep VPN</h1>
-    <button class="icon-btn" title="Connection log" aria-label="Connection log" onclick="openSheet('log')">
-      <svg viewBox="0 0 24 24"><path d="M4 6h16M4 10h10M4 14h16M4 18h10"/></svg></button>
-    <button class="icon-btn" title="Settings" aria-label="Settings" onclick="openSheet('settings')">
+    <button class="gear" title="Settings" aria-label="Settings" onclick="openSheet('settings')">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
   </header>
-
   <div id="updateBanner" class="banner hidden">
-    <svg viewBox="0 0 24 24" style="color:var(--accent)"><circle cx="12" cy="12" r="10"/><path d="M12 7v9M8 12l4 4 4-4"/></svg>
-    <div class="text"><b id="updTitle"></b><div id="updSub" class="caption"></div></div>
-    <button class="bordered" id="updBtn" onclick="sweep('installUpdate')">Update</button>
-    <button class="plain" onclick="sweep('snoozeUpdate')">Later</button>
+    <div class="text"><b id="updTitle"></b><div id="updSub" class="note"></div></div>
+    <button class="pill" onclick="sweep('snoozeUpdate')">Later</button>
+    <button class="pill solid" id="updBtn" onclick="sweep('installUpdate')">Update</button>
   </div>
-
-  <div class="spacer"></div>
-
   <div id="noticeBanner" class="banner hidden" role="status">
     <div class="text" id="noticeText"></div>
-    <button class="bordered" onclick="sweep('dismissNotice')">OK</button>
+    <button class="pill" onclick="sweep('dismissNotice')">OK</button>
+  </div>
+  <div id="errRow" class="banner hidden" role="alert">
+    <div class="text selectable" id="errText"></div>
+    <button class="pill" onclick="sweep('dismissError')">OK</button>
   </div>
 
-  <section class="panel">
-    <button class="orb" id="orb" onclick="sweep('toggle')">
-      <span class="arc"></span>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v9M6.3 6.6a8 8 0 1 0 11.4 0"/></svg>
-    </button>
-    <div aria-live="polite">
-      <div class="headline" id="headline"></div>
-      <div class="detail selectable" id="detail"></div>
-    </div>
-    <button class="link" id="checkLink" onclick="openSheet('check')">Check connection</button>
-    <button class="primary hidden" id="setupBtn" style="max-width:220px" onclick="openSheet('setup')">Set up WARP</button>
-  </section>
-
-  <div id="errRow" class="errrow hidden" role="alert">
-    <svg viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></svg>
-    <div class="msg"><div id="errText" class="selectable"></div>
-      <button class="link caption2" onclick="openSheet('log')">See connection log</button></div>
-    <button class="plain" aria-label="Dismiss error" onclick="sweep('dismissError')">✕</button>
+  <div class="gap"></div>
+  <canvas id="homeShield" aria-hidden="true"></canvas>
+  <div id="words" aria-live="polite">
+    <h2 id="headline"></h2>
+    <div id="live" aria-live="off"></div>
+    <div id="detail" class="selectable"></div>
   </div>
-
-  <div class="spacer"></div>
+  <button class="pill main" id="mainBtn" onclick="mainAction()"></button>
+  <div class="rest"></div>
+  <div id="links">
+    <button class="text-btn" id="logLink" onclick="openSheet('log')">Connection log</button>
+    <button class="text-btn" id="checkLink" onclick="openSheet('check')">Check connection</button>
+  </div>
 </main>
 
-<!-- Settings -->
-<div class="sheet-wrap" id="sheet-settings" role="dialog" aria-label="Settings">
-  <div class="sheet">
-    <div class="sheet-bar"><div class="left"><button class="bordered" onclick="closeSheet()">Done</button></div>
-      <h2>Settings</h2><div class="right"></div></div>
-    <div class="sheet-body">
-      <div class="section-title">General</div>
-      <div class="group">
-        <div class="r"><span class="label">Start Sweep with Windows</span>
-          <label class="switch"><input type="checkbox" id="sStartup" aria-label="Start Sweep with Windows" onchange="sweep('setStartup', this.checked)"><i></i></label></div>
-        <div class="r"><span class="foot">On: Sweep starts when you sign in. Off: you open it yourself.</span></div>
-        <div class="r"><span class="label">Connect on open</span>
-          <label class="switch"><input type="checkbox" id="sConnect" aria-label="Connect on open" onchange="sweep('setConnectOnOpen', this.checked)"><i></i></label></div>
-        <div class="r"><span class="foot">On: connects when Sweep opens (Windows still asks permission). Off: waits for the power button.</span></div>
-        <div class="r"><span class="label">Alert me if the VPN drops</span>
-          <label class="switch"><input type="checkbox" id="sDrop" aria-label="Alert me if the VPN drops" onchange="sweep('setDropAlert', this.checked)"><i></i></label></div>
-        <div class="r"><span class="foot">On: one notification after about a minute down. Off: no alerts.</span></div>
-        <div class="r"><span class="label">Keep running in the tray</span>
-          <label class="switch"><input type="checkbox" id="sTray" aria-label="Keep running in the tray" onchange="sweep('setKeepInTray', this.checked)"><i></i></label></div>
-        <div class="r"><span class="foot">On: closing the window keeps you connected. Off: closing quits and disconnects.</span></div>
+<section class="sheet" id="sheet-settings" role="dialog" aria-modal="true" aria-label="Settings">
+  <header><h2>Settings</h2><button class="pill" onclick="closeSheet()">Done</button></header>
+  <div class="body">
+    <div class="group"><h3>General</h3>
+      <div class="card">
+        <div class="row"><span>Open Sweep when you sign in</span>
+          <label class="switch"><input type="checkbox" role="switch" id="sStartup" aria-label="Open Sweep when you sign in" onchange="sweep('setStartup', this.checked)"><i></i></label></div>
+        <div class="row"><span>Connect when Sweep opens<span class="note" id="sConnectNote">Windows still asks for permission.</span></span>
+          <label class="switch"><input type="checkbox" role="switch" id="sConnect" aria-label="Connect when Sweep opens" aria-describedby="sConnectNote" onchange="sweep('setConnectOnOpen', this.checked)"><i></i></label></div>
+        <div class="row"><span>Alert me if the VPN drops<span class="note" id="sDropNote">One notification after about a minute down, while Sweep is open.</span></span>
+          <label class="switch"><input type="checkbox" role="switch" id="sDrop" aria-label="Alert me if the VPN drops" aria-describedby="sDropNote" onchange="sweep('setDropAlert', this.checked)"><i></i></label></div>
+        <div class="row"><span>Keep running in the tray<span class="note" id="sTrayNote">Closing the window keeps you connected. When off, closing it disconnects.</span></span>
+          <label class="switch"><input type="checkbox" role="switch" id="sTray" aria-label="Keep running in the tray" aria-describedby="sTrayNote" onchange="sweep('setKeepInTray', this.checked)"><i></i></label></div>
+      </div></div>
+    <div class="group"><h3>Help</h3>
+      <div class="card">
+        <button class="row" onclick="openSheet('setup')"><span>Set up again</span><svg class="chev" viewBox="0 0 7 12" aria-hidden="true"><path d="M1 1l5 5-5 5"/></svg></button>
+        <button class="row" onclick="openSheet('log')"><span>Connection log</span><svg class="chev" viewBox="0 0 7 12" aria-hidden="true"><path d="M1 1l5 5-5 5"/></svg></button>
       </div>
-
-      <div class="section-title">Help</div>
-      <div class="group">
-        <div class="r"><button class="link" onclick="openSheet('setup')">Set up again</button></div>
-        <div class="r"><button class="link" onclick="openSheet('log')">Connection log</button>
-          <span class="spacer"></span><button class="link" onclick="sweep('openLogFile')">Open log file</button></div>
-        <div class="r"><span class="foot">The log stays on this PC. Nothing is sent anywhere.</span></div>
+      <p class="note">The log stays on this PC. Nothing is sent anywhere.</p></div>
+    <div class="group"><h3>Updates</h3>
+      <div class="card"><div class="row">
+        <span><span id="sVersion" class="selectable"></span><span class="note" id="sUpdState" role="status"></span></span>
+        <span class="buttons">
+          <button class="pill" id="sUpdLater" onclick="sweep('snoozeUpdate')">Later</button>
+          <button class="pill solid" id="sUpdNow" onclick="sweep('installUpdate')">Update</button>
+          <button class="pill" id="sUpdCheck" onclick="sweep('checkUpdate')">Check for updates</button></span>
+      </div></div></div>
+    <div class="group"><h3>Advanced</h3>
+      <div class="card">
+        <div class="row"><label for="sDisguise">After a drop</label>
+          <select id="sDisguise" onchange="sweep('setDisguise', this.value)">
+            <option value="standby">Reconnect quickly</option>
+            <option value="rotate">Reconnect early</option>
+          </select></div>
+        <div class="row"><label for="sSNI">Disguise name</label>
+          <input type="text" id="sSNI" spellcheck="false" autocomplete="off" onchange="sweep('setSNI', this.value)"></div>
       </div>
-
-      <div class="section-title">Updates</div>
-      <div class="group">
-        <div class="r"><span class="label">Version</span><span class="value selectable" id="sVersion"></span></div>
-        <div class="r hidden" id="sUpdAvail"><span class="label" id="sUpdText"></span>
-          <button class="bordered" id="sUpdNow" onclick="sweep('installUpdate')">Update now</button>
-          <button class="bordered" onclick="sweep('snoozeUpdate')">Later</button></div>
-        <div class="r" id="sUpdCheckRow"><button class="bordered" id="sUpdCheck" onclick="sweep('checkUpdate')">Check for updates</button></div>
-        <div class="r hidden" id="sUpdStateRow"><span class="foot" id="sUpdState"></span></div>
-      </div>
-
-      <details class="advanced">
-        <summary class="section-title">Advanced</summary>
-        <div class="group">
-          <div class="r col"><label for="sDisguise">When the connection drops</label>
-            <select id="sDisguise" onchange="sweep('setDisguise', this.value)">
-              <option value="standby">Reconnect quickly (best for games)</option>
-              <option value="rotate">Reconnect early (can stutter)</option>
-            </select></div>
-          <div class="r col"><label for="sSNI">Disguise name</label>
-            <input type="text" class="mono" id="sSNI" spellcheck="false" autocomplete="off"
-                   onchange="sweep('setSNI', this.value)">
-            <span class="foot">The website your connection appears to visit. Change only if connecting fails. Disconnect first.</span></div>
-        </div>
-      </details>
-    </div>
+      <p class="note">Reconnect quickly is best for games; reconnecting early can stutter. The disguise name is the website your connection appears to visit. Change these only if connecting fails, and disconnect first.</p></div>
   </div>
-</div>
+</section>
 
-<!-- WARP setup guide -->
-<div class="sheet-wrap" id="sheet-setup" role="dialog" aria-label="Set up Sweep VPN">
-  <div class="sheet">
-    <div class="sheet-body">
-      <div class="guide-head">
-        <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><rect x="9" y="10.5" width="6" height="5" rx="1"/><path d="M10 10.5V9a2 2 0 0 1 4 0v1.5"/></svg>
-        <h2>Set up Sweep VPN</h2>
-        <div class="caption">About a minute, and only once. Follow the steps in order.</div>
-      </div>
-      <div class="step"><div class="num done"><svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg></div>
-        <div class="body"><h3>What you need</h3>
-          <div>Nothing to buy and no account to create. Sweep runs on Cloudflare WARP, which is free. You only need an internet connection for the next step.</div></div></div>
-      <div class="step"><div class="num" id="gStep2">2</div>
-        <div class="body"><h3>Register this PC with WARP</h3>
-          <div id="gRegistered" class="hidden">
-            <div class="good">✓ Registered. You can connect now.</div>
-            <details><summary>Add a WARP+ license key (optional)</summary>
-              <input type="text" class="mono" id="gKey2" placeholder="ab12cd34-ef56gh78-ij90kl12" spellcheck="false">
-              <div style="margin-top:8px"><button class="bordered" id="gApply" onclick="applyKey()">Apply key</button></div>
-            </details>
-          </div>
-          <div id="gUnregistered">
-            <div>This creates a free, anonymous WARP device for this PC. Its keys are saved only on this PC.</div>
-            <details><summary>I have a WARP+ key or a company team token (optional)</summary>
-              <input type="text" class="mono" id="gKey" placeholder="WARP+ license key, e.g. ab12cd34-ef56gh78-ij90kl12" spellcheck="false">
-              <div class="caption" style="margin:4px 0 8px">Only if you pay for WARP+. Find it in the Cloudflare 1.1.1.1 app ▸ menu ▸ Account ▸ Key. Leave empty for free WARP.</div>
-              <input type="password" id="gTeam" placeholder="Zero Trust team token">
-              <div class="caption" style="margin-top:4px">Only if your company or school gave you a Cloudflare Zero Trust team name: open https://&lt;team-name&gt;.cloudflareaccess.com/warp, sign in, and copy the token it shows. Everyone else leaves this empty.</div>
-            </details>
-            <label class="check"><input type="checkbox" id="gTerms" onchange="refreshGuide()">
-              <span>I accept Cloudflare's <button class="link" onclick="sweep('openURL','https://www.cloudflare.com/application/terms/')">Terms</button>
-              and <button class="link" onclick="sweep('openURL','https://www.cloudflare.com/application/privacypolicy/')">Privacy Policy</button></span></label>
-            <div><button class="primary small" id="gRegister" onclick="register()">Register</button>
-              <span id="gBusy" class="hidden"><span class="spin"></span> <span class="caption">Registering…</span></span></div>
-          </div>
-          <div id="gError" class="error selectable hidden"></div>
+<section class="sheet" id="sheet-setup" role="dialog" aria-modal="true" aria-label="Set up Sweep VPN">
+  <div class="body guide">
+    <div class="top"><canvas id="guideShield" aria-hidden="true"></canvas>
+      <h2>Set up Sweep VPN</h2><p class="sub">About a minute, and only once.</p></div>
+    <div class="card">
+      <div class="step"><span class="num done" aria-hidden="true">1</span>
+        <div><h3>What you need</h3><p>An internet connection. Cloudflare WARP is free and needs no account.</p></div></div>
+      <div class="step"><span class="num" id="gStep2" aria-hidden="true">2</span>
+        <div><h3>Register this PC with WARP</h3>
+          <p id="gText"></p>
+          <details id="gMore"><summary id="gMoreTitle"></summary><div>
+            <input type="text" id="gKey" aria-label="WARP+ license key" placeholder="WARP+ license key" spellcheck="false" autocomplete="off">
+            <p class="note">Only if you pay for WARP+. It is in the Cloudflare 1.1.1.1 app under Account ▸ Key.</p>
+            <button class="pill" id="gApply" onclick="applyKey()">Apply key</button>
+            <input type="password" id="gTeam" aria-label="Zero Trust team token" placeholder="Zero Trust team token" autocomplete="off">
+            <p class="note" id="gTeamNote">Only if your company or school gave you a team name. Open https://&lt;team-name&gt;.cloudflareaccess.com/warp, sign in, and copy the token it shows.</p>
+          </div></details>
+          <label class="check" id="gTermsRow"><input type="checkbox" id="gTerms" onchange="refreshGuide()">
+            <span>I accept Cloudflare's <button type="button" class="link" onclick="sweep('openURL','https://www.cloudflare.com/application/terms/')">Terms</button>
+            and <button type="button" class="link" onclick="sweep('openURL','https://www.cloudflare.com/application/privacypolicy/')">Privacy Policy</button></span></label>
+          <button class="pill solid" id="gRegister" onclick="register()">Register</button>
+          <p id="gError" class="error selectable hidden" role="alert"></p>
         </div></div>
-      <div class="step"><div class="num">3</div>
-        <div class="body"><h3>Connect</h3>
-          <div>Press the power button on the main screen. Windows asks for administrator rights, because every app and game goes through WARP.</div>
-          <div class="caption">Sweep undoes the network change when you disconnect or quit.</div></div></div>
-    </div>
-    <div class="sheet-foot">
-      <span class="caption" id="gFootText"></span>
-      <button class="bordered" id="gClose" onclick="closeSheet()"></button>
+      <div class="step"><span class="num" aria-hidden="true">3</span>
+        <div><h3>Connect</h3><p>Press Connect. Windows asks for administrator rights, because every app and game goes through WARP. Sweep undoes the change when you disconnect or quit.</p></div></div>
     </div>
   </div>
-</div>
+  <footer><span class="note" id="gFootText"></span><button class="pill" id="gClose" onclick="closeSheet()"></button></footer>
+</section>
 
-<!-- Check connection -->
-<div class="sheet-wrap" id="sheet-check" role="dialog" aria-label="Check connection">
-  <div class="sheet">
-    <div class="sheet-bar"><div class="left"><button class="bordered" onclick="closeSheet()">Done</button></div>
-      <h2>Check connection</h2><div class="right"></div></div>
-    <div class="sheet-body">
-      <div class="verdict" aria-live="polite">
-        <svg id="cIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path id="cMark" d=""/></svg>
-        <div class="headline" id="cTitle"></div>
-        <div class="detail" id="cDetail"></div>
-        <div class="detail hidden" id="cSession"></div>
-      </div>
-      <div class="meter">
-        <div class="figures">
-          <div><span class="caption">Download</span><b id="cDown">–</b><span class="caption">Mbps</span></div>
-          <div><span class="caption">Upload</span><b id="cUp">–</b><span class="caption">Mbps</span></div>
-        </div>
-        <div id="cLabel" role="status"></div>
-        <button class="primary" id="cTest" style="max-width:220px" onclick="sweep('speedtest')">Test speed</button>
-        <div class="caption">A test uses up to 35 MB of data (it counts against a mobile hotspot) and can make a running game stutter.</div>
-      </div>
+<section class="sheet" id="sheet-check" role="dialog" aria-modal="true" aria-label="Check connection">
+  <header><h2>Check connection</h2><button class="pill" onclick="closeSheet()">Done</button></header>
+  <div class="body">
+    <div class="verdict" aria-live="polite"><canvas id="checkShield" aria-hidden="true"></canvas>
+      <div><h3 id="cTitle"></h3><p class="sub" id="cDetail"></p></div></div>
+    <div class="card" id="cSession">
+      <div class="row"><span>Time connected</span><span class="value" id="cTime"></span></div>
+      <div class="row" id="cDataRow"><span>Data used</span><span class="value" id="cData"></span></div>
     </div>
+    <div class="group"><h3>Speed test</h3>
+      <div class="card speed">
+        <div><div class="sub">Download</div><b id="cDown"></b> <span class="sub">Mbps</span></div>
+        <div><div class="sub">Upload</div><b id="cUp"></b> <span class="sub">Mbps</span></div>
+        <div class="act"><span class="sub" id="cLabel" role="status"></span>
+          <button class="pill" id="cTest" onclick="sweep('speedtest')"></button></div>
+      </div>
+      <p class="note">A test uses up to 35 MB of data, which counts against a mobile hotspot, and can make a running game stutter.</p></div>
   </div>
-</div>
+</section>
 
-<!-- Connection log -->
-<div class="sheet-wrap" id="sheet-log" role="dialog" aria-label="Connection log">
-  <div class="sheet">
-    <div class="sheet-bar"><div class="left"><button class="bordered" onclick="closeSheet()">Done</button></div>
-      <h2>Connection log</h2>
-      <div class="right"><button class="link" onclick="loadLog()">Refresh</button></div></div>
-    <div class="sheet-body"><pre class="log selectable" id="logText">Loading…</pre></div>
-    <div class="sheet-foot"><span class="caption">Latest entries last. The full log is on this PC only.</span>
-      <button class="bordered" onclick="sweep('openLogFile')">Open log file</button></div>
-  </div>
-</div>
+<section class="sheet" id="sheet-log" role="dialog" aria-modal="true" aria-label="Connection log">
+  <header><h2>Connection log</h2><button class="pill" onclick="loadLog()">Refresh</button>
+    <button class="pill" onclick="closeSheet()">Done</button></header>
+  <div class="card" id="logCard"><pre class="selectable" id="logText"></pre></div>
+  <footer><span class="note">Latest entries last. The full log is on this PC only.</span>
+    <button class="pill" onclick="sweep('openLogFile')">Open log file</button></footer>
+</section>
 
 <script>
 "use strict";
@@ -359,156 +277,281 @@ const $ = id => document.getElementById(id);
 const show = (el, on) => el.classList.toggle("hidden", !on);
 let S = null, sheet = null;
 
+// ---- The shield: SweepShield.swift, line for line. Keep the two in step. ----
+const unit = x => Math.min(1, Math.max(0, x));
+const smooth = x => { const u = unit(x); return u * u * (3 - 2 * u); };
+const dark = matchMedia("(prefers-color-scheme: dark)"), calm = matchMedia("(prefers-reduced-motion: reduce)");
+const BOX = { x: 244, y: 191, w: 536, h: 632 }, CX = 512, CY = 492;
+const outline = points => { // corners rounded by 9; drawing adds 9 more all round
+  const p = new Path2D(), n = points.length;
+  p.moveTo((points[n - 1][0] + points[0][0]) / 2, (points[n - 1][1] + points[0][1]) / 2);
+  for (let i = 0; i < n; i++) { const a = points[i], b = points[(i + 1) % n]; p.arcTo(a[0], a[1], b[0], b[1], 9); }
+  p.closePath();
+  return p;
+};
+const RING = new Path2D();
+for (const pane of [
+  [[745.1, 287.5], [612.8, 393.0], [530.6, 360.5], [533.5, 203.8]],
+  [[746.7, 573.3], [627.0, 524.0], [633.8, 423.6], [763.2, 327.4]],
+  [[533.2, 800.7], [530.5, 636.4], [611.6, 557.9], [728.1, 611.9]],
+]) { RING.addPath(outline(pane)); RING.addPath(outline(pane.map(([x, y]) => [1024 - x, y]))); }
+const CORE = outline([[436.2, 526.7], [429.6, 427.7], [512, 395.1], [594.4, 427.7], [587.8, 526.7], [512, 600]]);
+
+class Shield {
+  constructor(canvas, width) {
+    this.c = canvas; this.width = width; this.phase = this.previous = "off";
+    this.s = {}; for (const k of ["busy", "on", "green", "red", "press"]) this.s[k] = { x: 0, v: 0 };
+    this.head = 0; this.since = 9; this.settled = true; this.margin = width * .16;
+    this.tick = this.tick.bind(this);
+    this.resize();
+    dark.addEventListener("change", () => this.draw());
+  }
+  resize() {
+    const h = this.width * BOX.h / BOX.w, m = this.margin, dpr = this.dpr = window.devicePixelRatio || 1;
+    this.c.width = Math.round((this.width + 2 * m) * dpr); this.c.height = Math.round((h + 2 * m) * dpr);
+    Object.assign(this.c.style, { width: this.width + 2 * m + "px", height: h + 2 * m + "px", margin: -m + "px", flex: "none", pointerEvents: "none" });
+    this.draw();
+  }
+  go(phase, atOnce) {
+    if (phase === this.phase) return;
+    this.previous = this.phase; this.phase = phase; this.since = 0;
+    if (atOnce && phase !== "connecting") { this.land(); this.draw(); return; }
+    if (phase === "connecting" && this.s.on.x < .05 && this.s.busy.x < .05) this.head = 0;
+    if (phase !== "on") this.s.press.v -= 1.1;
+    if (this.settled) this.last = 0;
+    this.settled = false;
+    if (!this.raf) this.raf = requestAnimationFrame(this.tick);
+  }
+  tick(now) {
+    // A long gap is a stall or a hidden window. Carry on from there, do not jump.
+    const gap = this.last ? (now - this.last) / 1000 : 1 / 60; this.last = now;
+    if (gap > 0) this.advance(Math.min(gap, .05));
+    this.draw();
+    this.raf = this.settled ? 0 : requestAnimationFrame(this.tick);
+  }
+  spring(k, to, w, dt, z = 1) { const s = this.s[k]; s.v += (w * w * (to - s.x) - 2 * z * w * s.v) * dt; s.x += s.v * dt; }
+  advance(time) {
+    this.since += time;
+    const p = this.phase, s = this.s, connecting = p === "connecting";
+    this.head = (this.head + time * 250 * unit(s.busy.x + (p === "on" ? .7 * (1 - s.on.x) : 0))) % 360;
+    // On disconnect the green goes out first, then the ring unwinds.
+    const holds = p === "on" || (p === "off" && this.previous === "on" && this.since < .12);
+    const steps = Math.max(1, Math.ceil(time * 240)), dt = time / steps;
+    for (let i = 0; i < steps; i++) {
+      this.spring("busy", connecting ? 1 : 0, connecting ? 14 : 8, dt);
+      this.spring("on", holds ? 1 : 0, 7.5, dt);
+      this.spring("green", p === "on" && this.since > .26 ? 1 : 0, p === "on" ? 9 : 12, dt);
+      this.spring("red", p === "failed" && this.since > .12 ? 1 : 0, 9, dt);
+      this.spring("press", 0, 15, dt, .55);
+    }
+    if (!connecting && this.since > 1 && Object.values(s).every(q => Math.abs(q.v) < .004)) this.land();
+  }
+  land() {
+    const p = this.phase, s = this.s;
+    for (const k in s) s[k] = { x: (p === "on" && (k === "on" || k === "green")) || (p === "failed" && k === "red") ? 1 : 0, v: 0 };
+    this.settled = true;
+  }
+  ink(behind) { // 0 and 360 are one place on the ring and must agree, or a seam shows
+    const busy = unit(this.s.busy.x), on = unit(this.s.on.x);
+    if (calm.matches) return Math.max(on, busy * .4);
+    return Math.max(busy * Math.pow(unit(1 - behind / 290), 1.6) * smooth(behind / 30),
+      smooth((on * 480 - behind) / 110) * smooth(behind / 34), smooth((on - .72) / .26));
+  }
+  draw() {
+    const g = this.c.getContext("2d"), d = dark.matches, s = this.s;
+    const busy = unit(s.busy.x), on = unit(s.on.x), green = unit(s.green.x), red = unit(s.red.x);
+    const scale = this.width / BOX.w, k = this.dpr * scale, press = calm.matches ? 1 : 1 + s.press.x;
+    const pane = (path, color, alpha = 1) => {
+      if (alpha < .002) return;
+      // Fill and outline are one shape, so a see-through colour must not add up
+      // where they overlap: draw it solid, then blend the result.
+      if (alpha < 1) {
+        const t = Shield.scratch || (Shield.scratch = document.createElement("canvas"));
+        t.width = this.c.width; t.height = this.c.height;
+        const q = t.getContext("2d"); q.setTransform(g.getTransform()); solid(q, path, color);
+        g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = alpha; g.drawImage(t, 0, 0); g.restore();
+      } else solid(g, path, color);
+    };
+    const solid = (q, path, color) => { q.fillStyle = q.strokeStyle = color; q.lineWidth = 18; q.lineJoin = "round"; q.fill(path); q.stroke(path); };
+    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.c.width, this.c.height);
+    g.translate((this.margin + (CX - BOX.x) * scale) * this.dpr, (this.margin + (CY - BOX.y) * scale) * this.dpr);
+    g.scale(k * press, k * press); g.translate(-CX, -CY);
+
+    // The soft shadow of the centre pane, under the panes.
+    const shade = (color, size, alpha) => {
+      if (alpha < .002) return;
+      const grow = 1.22 * size;
+      g.save(); g.filter = "blur(" + 22 * grow * k + "px)";
+      g.translate(CX, CY); g.scale(grow, grow); g.translate(-CX, -CY);
+      pane(CORE, color, alpha); g.restore();
+    };
+    shade(d ? "#30d158" : "#34c759", .7 + .3 * green, .8 * green);
+    shade(d ? "#ff6961" : "#d70015", 1, .6 * red);
+
+    const off = d ? "#3a3a3c" : "#d8d8dd", ink = d ? "#f5f5f7" : "#1d1d1f";
+    pane(RING, off);
+    if (on === 1) pane(RING, ink);
+    else if (busy > .002 || on > .002) {
+      // Mixed with the grey rather than see-through, for the same overlap reason.
+      const mix = (a, b, t) => "rgb(" + [1, 3, 5].map(i => {
+        const x = parseInt(a.slice(i, i + 2), 16), y = parseInt(b.slice(i, i + 2), 16); return Math.round(x + (y - x) * t);
+      }) + ")";
+      const cone = g.createConicGradient((this.head - 90) * Math.PI / 180, CX, CY);
+      for (let i = 0; i <= 72; i++) cone.addColorStop(i / 72, mix(off, ink, this.ink(360 - i * 5)));
+      pane(RING, cone);
+    }
+    pane(CORE, off);
+    pane(CORE, ink, Math.max(busy * .35, on * .42));
+    pane(CORE, d ? "#2db34d" : "#2eb24f", green);
+    pane(CORE, d ? "#e25a53" : "#c62430", red);
+  }
+}
+const homeShield = new Shield($("homeShield"), 154), checkShield = new Shield($("checkShield"), 52);
+const shields = [homeShield, checkShield, new Shield($("guideShield"), 40)];
+addEventListener("resize", () => shields.forEach(s => { if (s.dpr !== devicePixelRatio) s.resize(); }));
+
+// ---- Talking to Go ----
 // Bound by Go; missing only when this file is opened in a plain browser.
 function sweep(action, arg) {
   if (typeof window.sweepAction === "function") return window.sweepAction(action, arg === undefined ? "" : String(arg));
   return Promise.resolve();
 }
 
+let opener = null;
 function openSheet(name) {
+  const from = sheet ? opener : document.activeElement;
   closeSheet();
-  sheet = name;
-  $("sheet-" + name).classList.add("open");
+  sheet = name; opener = from;
+  const el = $("sheet-" + name);
+  el.classList.add("open"); $("home").inert = true;
   if (name === "log") loadLog();
   if (name === "setup") refreshGuide();
   if (name === "check") sweep("check");
+  el.tabIndex = -1; el.style.outline = "none"; el.focus();
 }
 function closeSheet() {
+  if (!sheet) return;
   if (sheet === "check") sweep("checkClosed");
-  document.querySelectorAll(".sheet-wrap.open").forEach(el => el.classList.remove("open"));
+  $("sheet-" + sheet).classList.remove("open"); $("home").inert = false;
   sheet = null;
+  if (opener && opener.focus) opener.focus({ focusVisible: false });
 }
 document.addEventListener("keydown", e => { if (e.key === "Escape" && sheet) closeSheet(); });
 
 function loadLog() {
   if (typeof window.sweepLog !== "function") return;
   window.sweepLog().then(t => {
-    const pre = $("logText"); pre.textContent = t || "Nothing logged yet.";
-    const body = pre.parentElement; body.scrollTop = body.scrollHeight;
+    $("logText").textContent = t || "Nothing logged yet.";
+    $("logCard").scrollTop = $("logCard").scrollHeight;
   });
 }
 
-// Same words as the Mac's ProxyHomePanel, with "PC" for "Mac".
-function headline(s, up, active, failed) {
-  if (!s.registered) return "WARP is not set up";
-  if (up) return "Connected";
-  if (active) return "Connecting…";
-  return failed ? "Could not connect" : "Not connected";
-}
-function detail(s, active) {
-  if (s.gameState === "failed") return [s.gameStatus || "Gaming mode failed.", true];
-  if (!s.game && s.warp === "failed") return [s.status || "WARP failed.", true];
-  if (s.gameBusy) return ["Windows will ask for administrator rights.", false];
-  if (s.game && s.gameState === "running") return ["Protects this PC's internet (IPv4), games included. Your local network stays direct.", false];
-  if (active) return ["Starting WARP…", false];
-  if (!s.registered) return ["Register this PC with Cloudflare WARP to begin. It is free.", false];
-  return ["Routes the whole PC through WARP, games and their UDP included.", false];
+function mainAction() { if (S && !S.registered) openSheet("setup"); else sweep("toggle"); }
+
+// Same states and words as the Mac's ProxyHomePanel, with "PC" for "Mac".
+function home(s) {
+  if (!s.registered) return ["off", "Not set up yet", "Register this PC with Cloudflare WARP to begin. It is free.", "Set up"];
+  if (s.gameState === "stopping") return ["off", "Disconnecting", "Putting your network back.", "Connect"];
+  const why = t => (t || "").replace(/^Problem: /, "") || "The WARP tunnel would not start.";
+  if (s.gameState === "failed") return ["failed", "Could not connect", why(s.gameStatus), "Try again"];
+  if (s.game && s.gameState === "running")
+    return ["on", "Connected", "Protects this PC's internet (IPv4), games included. Your local network stays direct.", "Disconnect"];
+  if (s.gameBusy && !s.game) return ["connecting", "Connecting", "Windows will ask for administrator rights.", "Cancel"];
+  if (s.game) return ["connecting", "Connecting", "Starting WARP.", "Cancel"];
+  if (s.warp === "failed") return ["failed", "Could not connect", why(s.status), "Try again"];
+  return ["off", "Not connected", "Your traffic uses this network directly.", "Connect"];
 }
 
 function render(s) {
+  const first = !S;
   S = s;
-  const up = s.game && s.gameState === "running";
-  const active = s.game || s.gameBusy;
-  const failed = s.warp === "failed" || s.gameState === "failed";
-  document.body.className = up ? "" : "neutral";
-  document.documentElement.style.setProperty("--tint", up ? "var(--green)" : failed ? "var(--red)" : "transparent");
+  const [phase, headline, detail, action] = home(s), up = phase === "on";
+  homeShield.go(phase, first);
+  setText("headline", headline); setText("detail", detail);
+  const live = up && s.session ? s.session.time + (s.session.data ? ", " + s.session.data + " used" : "") : "";
+  setText("live", live); show($("live"), !!live);
+  const b = $("mainBtn");
+  b.textContent = action; b.disabled = s.gameBusy;
+  b.classList.toggle("solid", phase === "off" || phase === "failed");
+  show($("logLink"), phase === "failed" || !!s.lastError); show($("checkLink"), s.registered);
+  show($("errRow"), !!s.lastError); setText("errText", s.lastError || "");
+  show($("noticeBanner"), !!s.updateNotice); setText("noticeText", s.updateNotice || "");
 
-  // Home
-  const orb = $("orb");
-  orb.className = "orb" + (up ? " on" : active && !failed ? " starting" : "");
-  orb.setAttribute("aria-label", active ? "Disconnect" : "Connect"); orb.title = active ? "Disconnect" : "Connect";
-  orb.disabled = s.gameBusy;
-  show(orb, s.registered);
-  $("headline").textContent = headline(s, up, active, failed);
-  const [text, isError] = detail(s, active);
-  $("detail").textContent = text; $("detail").classList.toggle("error", isError);
-  show($("setupBtn"), !s.registered);
-  show($("errRow"), !!s.lastError);
-  $("errText").textContent = s.lastError || "";
-  show($("noticeBanner"), !!s.updateNotice); $("noticeText").textContent = s.updateNotice || "";
-
-  // Update banner
+  // Updates, on the home screen and in Settings
+  const working = s.updateState === "downloading" || s.updateState === "installing";
+  const progress = { checking: "Checking.", downloading: "Downloading and verifying.",
+    installing: "Installing. Sweep VPN will restart.", uptodate: "Sweep VPN is up to date." }[s.updateState]
+    || (s.updateState === "failed" ? s.updateError : "") || "";
   show($("updateBanner"), !!s.update);
-  if (s.update) {
-    $("updTitle").textContent = "Version " + s.update + " is available";
-    const working = s.updateState === "downloading" || s.updateState === "installing";
-    $("updSub").textContent = s.updateState === "downloading" ? "Downloading and verifying…"
-      : s.updateState === "installing" ? "Installing. Sweep VPN will restart…" : (s.updateError || "");
-    $("updSub").classList.toggle("error", !!s.updateError && !working);
-    $("updBtn").disabled = working;
-  }
-
-  show($("checkLink"), s.registered);
-  renderCheck(s.check);
+  setText("updTitle", "Version " + s.update + " is available");
+  setText("updSub", working ? progress : s.updateError || "");
+  $("updSub").classList.toggle("error", !!s.updateError && !working);
+  setText("sVersion", "Version " + s.version);
+  setText("sUpdState", progress || (s.update ? "Version " + s.update + " is available." : ""));
+  $("sUpdState").classList.toggle("error", s.updateState === "failed");
+  show($("sUpdLater"), !!s.update); show($("sUpdNow"), !!s.update); show($("sUpdCheck"), !s.update);
+  $("updBtn").disabled = $("sUpdNow").disabled = working;
+  $("sUpdCheck").disabled = s.updateState === "checking";
 
   // Settings
+  $("sStartup").checked = s.startup; $("sConnect").checked = s.connectOnOpen;
+  $("sDrop").checked = s.dropAlert; $("sTray").checked = s.keepInTray;
   $("sDisguise").value = s.disguise; $("sDisguise").disabled = s.game;
   const sni = $("sSNI");
   if (document.activeElement !== sni) sni.value = s.sni;
   sni.disabled = s.game;
-  $("sStartup").checked = s.startup;
-  $("sConnect").checked = s.connectOnOpen;
-  $("sDrop").checked = s.dropAlert;
-  show($("cSession"), !!s.session); $("cSession").textContent = s.session || "";
-  $("sTray").checked = s.keepInTray;
-  $("sVersion").textContent = s.version;
-  show($("sUpdAvail"), !!s.update);
-  $("sUpdText").textContent = s.update ? "Version " + s.update + " is available." : "";
-  $("sUpdNow").disabled = s.updateState === "downloading" || s.updateState === "installing";
-  show($("sUpdCheckRow"), !s.update);
-  $("sUpdCheck").disabled = s.updateState === "checking";
-  const us = { checking: "Checking…", downloading: "Downloading and verifying…", installing: "Installing. Sweep VPN will restart…", uptodate: "Sweep VPN is up to date." }[s.updateState]
-    || (s.updateState === "failed" ? s.updateError : "");
-  show($("sUpdStateRow"), !!us); $("sUpdState").textContent = us || "";
-  $("sUpdState").classList.toggle("error", s.updateState === "failed");
 
-  // Guide
+  renderCheck(s.check, s.session);
   refreshGuide();
 }
+// Leaves unchanged text alone, so screen readers do not repeat it and a selection survives.
+function setText(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
 
 function countryName(code) {
   try { return code ? new Intl.DisplayNames(["en"], { type: "region" }).of(code) : ""; } catch { return ""; }
 }
-function renderCheck(c) {
+function renderCheck(c, session) {
   const country = countryName(c.country);
   const seen = country ? "Websites see you in " + country + "." : "Country unknown.";
-  const [title, text] = {
-    on: ["Protected by WARP", "Your IPv4 traffic goes through WARP. " + seen],
-    off: ["Not protected", "Traffic is not going through WARP. " + seen],
-    unknown: ["Couldn't check", "Check your internet, then open this again."],
-  }[c.protection] || ["Checking…", ""];
-  $("cTitle").textContent = title; $("cDetail").textContent = text;
-  $("cIcon").setAttribute("class", c.protection);
-  $("cMark").setAttribute("d", c.protection === "on" ? "M8 12l3 3 5-6" : c.protection === "off" ? "M8 8l8 8" : "M12 8v5M12 16.5h.01");
+  const [phase, title, text] = {
+    on: ["on", "Protected by WARP", "Your IPv4 traffic goes through WARP. " + seen],
+    off: ["off", "Not protected", "Traffic is not going through WARP. " + seen],
+    unknown: ["failed", "Could not check", "Check your internet, then open this again."],
+  }[c.protection] || ["connecting", "Checking", "Asking Cloudflare how it sees you."];
+  // Nothing moves behind a closed sheet.
+  checkShield.go(phase === "connecting" && sheet !== "check" ? "off" : phase, sheet !== "check");
+  setText("cTitle", title); setText("cDetail", text);
+  show($("cSession"), !!session); show($("cDataRow"), !!(session && session.data));
+  if (session) { setText("cTime", session.time); setText("cData", session.data); }
   const testing = c.speed === "download" || c.speed === "upload";
-  const figure = (v, busy) => v ? v.toFixed(v < 10 ? 1 : 0) : busy ? "…" : "–";
-  $("cDown").textContent = figure(c.down, c.speed === "download");
-  $("cUp").textContent = figure(c.up, c.speed === "upload");
-  show($("cLabel"), !!c.label); $("cLabel").textContent = c.label;
+  for (const [id, v] of [["cDown", c.down], ["cUp", c.up]]) {
+    setText(id, v ? v.toFixed(v < 10 ? 1 : 0) : "–"); $(id).classList.toggle("none", !v);
+  }
+  setText("cLabel", c.speed === "download" ? "Testing download" : c.speed === "upload" ? "Testing upload" : c.label || "Not measured yet");
   $("cTest").disabled = testing;
-  $("cTest").textContent = testing ? "Testing…" : c.speed === "done" ? "Test again" : "Test speed";
+  $("cTest").textContent = testing || c.speed === "done" ? "Test again" : "Test speed";
 }
 
 function refreshGuide() {
   if (!S) return;
-  const s = S;
-  show($("gRegistered"), s.registered); show($("gUnregistered"), !s.registered);
-  const n = $("gStep2");
-  n.classList.toggle("done", s.registered);
-  n.innerHTML = s.registered ? '<svg viewBox="0 0 24 24"><path d="M5 12l5 5L20 7"/></svg>' : "2";
+  const s = S, done = s.registered;
+  $("gStep2").classList.toggle("done", done);
+  setText("gText", done ? "Registered. You can connect now." : "This creates a free, anonymous WARP device. Its keys are saved only on this PC.");
+  setText("gMoreTitle", done ? "Add a WARP+ license key" : "I have a WARP+ key or a team token");
+  for (const id of ["gTeam", "gTeamNote", "gTermsRow", "gRegister"]) show($(id), !done);
+  show($("gApply"), done); $("gApply").disabled = s.setupBusy;
   $("gRegister").disabled = !$("gTerms").checked || s.setupBusy;
-  $("gApply").disabled = s.setupBusy;
-  show($("gBusy"), s.setupBusy);
-  show($("gError"), !!s.setupError); $("gError").textContent = s.setupError || "";
-  $("gFootText").textContent = s.registered ? "WARP is set up on this PC." : "This guide comes back until WARP is registered.";
-  $("gClose").textContent = s.registered ? "Done" : "Set up later";
+  setText("gRegister", s.setupBusy ? "Registering" : "Register");
+  show($("gError"), !!s.setupError); setText("gError", s.setupError || "");
+  setText("gFootText", done ? "WARP is set up on this PC." : "This guide comes back until WARP is registered.");
+  setText("gClose", done ? "Done" : "Set up later"); $("gClose").classList.toggle("solid", done);
 }
 
 function register() {
   sweep("register", JSON.stringify({ license: $("gKey").value.trim(), team: $("gTeam").value.trim() }));
 }
 function applyKey() {
-  const k = $("gKey2").value.trim();
+  const k = $("gKey").value.trim();
   if (k) sweep("register", JSON.stringify({ license: k, team: "" }));
 }
 
