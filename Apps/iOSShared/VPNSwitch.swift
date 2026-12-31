@@ -26,24 +26,35 @@ enum VPNSwitch {
         var phase = Phase.off
         /// When the running tunnel came up; nil until it has.
         var since: Date?
+        /// False until the app has saved its VPN profile.
+        var isSetUp = true
         var isOn: Bool { phase == .on || phase == .connecting }
+        /// How soon the widget should look again. A tunnel healing itself has
+        /// been up before; it is not "on its way", so it waits like the rest.
+        var refreshAfter: TimeInterval {
+            (phase == .connecting && since == nil) || phase == .disconnecting ? 10 : 15 * 60
+        }
     }
 
     static func state() async -> State {
-        guard let connection = try? await manager()?.connection else { return State() }
-        switch connection.status {
-        case .connected: return State(phase: .on, since: connection.connectedDate)
-        case .connecting, .reasserting: return State(phase: .connecting, since: connection.connectedDate)
-        case .disconnecting: return State(phase: .disconnecting)
-        default: return State()
+        guard let connection = try? await manager()?.connection else { return State(isSetUp: false) }
+        return state(connection.status, connectedDate: connection.connectedDate)
+    }
+
+    static func state(_ status: NEVPNStatus, connectedDate: Date?) -> State {
+        switch status {
+        case .connected: State(phase: .on, since: connectedDate)
+        case .connecting, .reasserting: State(phase: .connecting, since: connectedDate)
+        case .disconnecting: State(phase: .disconnecting)
+        default: State()
         }
     }
 
     static func isOn() async -> Bool { await state().isOn }
 
     /// Waits, for 10 s at most, for the tunnel to get where it was sent.
-    /// WidgetKit redraws when the intent returns, and a tunnel still on its
-    /// way has no connected time to show.
+    /// WidgetKit redraws when the intent returns (it refuses reloads before
+    /// that), and a tunnel still on its way has no connected time to show.
     static func settle(_ on: Bool) async {
         for _ in 0..<40 {
             if await state().phase == (on ? .on : .off) { return }

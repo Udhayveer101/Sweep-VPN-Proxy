@@ -127,6 +127,16 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         MARKETING_VERSION: "3.0"
         CURRENT_PROJECT_VERSION: "28"
+  SweepVPN-iOS-WidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Apps/iOSShared
+      - Apps/iOSWidgetTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.ios.widget.tests
+        INFOPLIST_FILE: Apps/iOSWidgetTests/Info.plist
   SweepVPN-macOS:
     type: application
     platform: macOS
@@ -234,6 +244,9 @@ targets:
       - package: SweepVPNKit
         product: SweepVPNKit
 schemes:
+  SweepVPN-iOS-WidgetTests:
+    build: { targets: { SweepVPN-iOS-WidgetTests: [test] } }
+    test: { targets: [SweepVPN-iOS-WidgetTests] }
   SweepVPN-iOS:
     build: { targets: { SweepVPN-iOS: all } }
   SweepVPN-macOS:
