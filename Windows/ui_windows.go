@@ -8,11 +8,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 	"unsafe"
 
 	"fyne.io/systray"
 	webview2 "github.com/jchv/go-webview2"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // The app window: the same screens as the Mac app (HomeView, SettingsView,
@@ -33,6 +35,7 @@ var appIconPNG []byte
 
 var (
 	user32               = windows.NewLazySystemDLL("user32.dll")
+	procDwmSetAttribute  = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 	procSetWindowLongPtr = user32.NewProc("SetWindowLongPtrW")
 	procCallWindowProc   = user32.NewProc("CallWindowProcW")
 	procShowWindow       = user32.NewProc("ShowWindow")
@@ -46,12 +49,14 @@ var (
 )
 
 const (
-	gwlpWndProc = ^uintptr(3) // GWLP_WNDPROC (-4)
-	wmClose     = 0x0010
-	wmSetIcon   = 0x0080
-	swHide      = 0
-	swShow      = 5
-	swRestore   = 9
+	gwlpWndProc     = ^uintptr(3) // GWLP_WNDPROC (-4)
+	wmClose         = 0x0010
+	wmSettingChange = 0x001A
+	dwmwaDarkMode   = 20 // DWMWA_USE_IMMERSIVE_DARK_MODE
+	wmSetIcon       = 0x0080
+	swHide          = 0
+	swShow          = 5
+	swRestore       = 9
 )
 
 // enableDPIAwareness keeps text sharp on scaled displays. Without it Windows
@@ -162,6 +167,7 @@ func (w *window) run(ready chan struct{}) {
 	hwnd := uintptr(wv.Window())
 	wv.SetSize(scaled(420), scaled(620), webview2.HintMin)
 	setWindowIcon(hwnd)
+	matchTitleBar(hwnd)
 	w.orig, _, _ = procSetWindowLongPtr.Call(hwnd, gwlpWndProc, windows.NewCallback(subclassProc))
 
 	// Bound calls run on this thread and block it, so anything slow goes
@@ -195,12 +201,32 @@ func subclassProc(hwnd, msg, wp, lp uintptr) uintptr {
 		if getBoolDefault("KeepInTray", true) {
 			procShowWindow.Call(hwnd, swHide)
 		} else {
+			w.a.logf("quit: window closed with Keep in tray off")
 			go systray.Quit()
 		}
 		return 0
 	}
+	if msg == wmSettingChange { // the light or dark setting may have changed
+		matchTitleBar(hwnd)
+	}
 	r, _, _ := procCallWindowProc.Call(w.orig, hwnd, msg, wp, lp)
 	return r
+}
+
+// matchTitleBar makes the title bar follow Windows' light or dark app setting,
+// as the page does. Windows builds without dark title bars ignore it.
+func matchTitleBar(hwnd uintptr) {
+	var dark uint32
+	if k, err := registry.OpenKey(registry.CURRENT_USER,
+		`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE); err == nil {
+		if light, _, err := k.GetIntegerValue("AppsUseLightTheme"); err == nil && light == 0 {
+			dark = 1
+		}
+		k.Close()
+	}
+	if procDwmSetAttribute.Find() == nil {
+		procDwmSetAttribute.Call(hwnd, dwmwaDarkMode, uintptr(unsafe.Pointer(&dark)), unsafe.Sizeof(dark))
+	}
 }
 
 func setWindowIcon(hwnd uintptr) {
@@ -254,29 +280,30 @@ func (w *window) eval(js string) {
 
 // uiState is everything ui.html renders. Field names are its contract.
 type uiState struct {
-	Version     string `json:"version"`
-	Registered  bool   `json:"registered"`
-	Routing     bool   `json:"routing"`
-	ProxyOn     bool   `json:"proxyOn"`
-	Warp        string `json:"warp"`
-	Status      string `json:"status"`
-	ProxyError  string `json:"proxyError"`
-	LastError   string `json:"lastError"`
-	Game        bool   `json:"game"`
-	GameState   string `json:"gameState"`
-	GameStatus  string `json:"gameStatus"`
-	GameBusy    bool   `json:"gameBusy"`
-	Disguise    string `json:"disguise"`
-	SNI         string `json:"sni"`
-	Port        int    `json:"port"`
-	Startup     bool   `json:"startup"`
-	KeepInTray  bool   `json:"keepInTray"`
-	Update      string `json:"update"`
-	UpdateState string `json:"updateState"`
-	UpdateError string `json:"updateError"`
-	SetupBusy   bool   `json:"setupBusy"`
-	SetupError  string `json:"setupError"`
-	Sheet       string `json:"sheet,omitempty"`
+	Version      string       `json:"version"`
+	Registered   bool         `json:"registered"`
+	Warp         string       `json:"warp"`
+	Status       string       `json:"status"`
+	LastError    string       `json:"lastError"`
+	Game         bool         `json:"game"`
+	GameState    string       `json:"gameState"`
+	GameStatus   string       `json:"gameStatus"`
+	GameBusy     bool         `json:"gameBusy"`
+	Disguise     string       `json:"disguise"`
+	SNI          string       `json:"sni"`
+	Startup      bool         `json:"startup"`
+	KeepInTray   bool         `json:"keepInTray"`
+	Update       string       `json:"update"`
+	UpdateState  string       `json:"updateState"`
+	UpdateError  string       `json:"updateError"`
+	UpdateNotice string       `json:"updateNotice"`
+	SetupBusy    bool         `json:"setupBusy"`
+	SetupError   string       `json:"setupError"`
+	Check        checkState   `json:"check"`
+	Session      *sessionInfo `json:"session"` // nil when not connected
+	ConnectOpen  bool         `json:"connectOnOpen"`
+	DropAlert    bool         `json:"dropAlert"`
+	Sheet        string       `json:"sheet,omitempty"`
 }
 
 func (a *app) snapshot() uiState {
@@ -285,26 +312,27 @@ func (a *app) snapshot() uiState {
 	if getBool("GameRotate") {
 		disguise = "rotate"
 	}
-	s := uiState{Version: version, Registered: a.registered(), SNI: a.sni(), Port: proxyPort,
-		Startup: startsWithWindows(), KeepInTray: getBoolDefault("KeepInTray", true), Disguise: disguise}
+	s := uiState{Version: version, Registered: a.registered(), SNI: a.sni(),
+		Startup: startsWithWindows(), KeepInTray: getBoolDefault("KeepInTray", true), Disguise: disguise, Check: a.check.snapshot(),
+		ConnectOpen: getBool("ConnectOnOpen"), DropAlert: getBool("DropAlert")}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	s.Routing, s.ProxyOn = a.enabled, a.proxyOn
 	s.Warp = [...]string{"stopped", "starting", "running", "failed"}[a.warpState]
 	if a.enabled || a.gameOn || a.warpState != Stopped {
 		s.Status = status
 	}
-	s.ProxyError, s.LastError = a.proxyError, a.lastError
+	s.LastError = a.lastError
+	s.Session = summarize(a.since, time.Now(), a.usage.total)
 	s.Game, s.GameState, s.GameBusy = a.gameOn, a.gameState, a.gameBusy
 	if a.gameOn {
 		s.GameStatus = status
 	} else if a.gameBusy {
-		s.GameStatus = "Waiting for Windows to grant administrator rights…"
+		s.GameStatus = "Waiting for Windows to grant administrator rights"
 	}
 	if a.update != nil {
 		s.Update = a.update.Version
 	}
-	s.UpdateState, s.UpdateError = a.updateState, a.updateError
+	s.UpdateState, s.UpdateError, s.UpdateNotice = a.updateState, a.updateError, a.updateNotice
 	s.SetupBusy, s.SetupError = a.setupBusy, a.setupError
 	return s
 }
@@ -313,10 +341,23 @@ func (a *app) snapshot() uiState {
 func (a *app) handle(action, arg string) {
 	on := arg == "true"
 	switch action {
-	case "setRouting":
-		a.setEnabled(on)
-	case "setGame":
-		a.setGameMode(on)
+	case "toggle":
+		a.toggleGame() // the home screen's one button
+	case "check":
+		a.sampleUsage()
+		a.changed()
+		a.check.open()
+		return
+	case "checkClosed":
+		a.check.close()
+		return
+	case "speedtest":
+		a.check.speedTest()
+		return
+	case "dismissNotice":
+		a.mu.Lock()
+		a.updateNotice = ""
+		a.mu.Unlock()
 	case "setDisguise":
 		setBool("GameRotate", arg == "rotate")
 	case "setSNI":
@@ -332,6 +373,13 @@ func (a *app) handle(action, arg string) {
 		setString("SNI", sni)
 	case "setStartup":
 		a.setStartup(on)
+	case "setConnectOnOpen":
+		setBool("ConnectOnOpen", on)
+	case "setDropAlert":
+		setBool("DropAlert", on)
+		a.mu.Lock()
+		a.drop = dropWatch{}
+		a.mu.Unlock()
 	case "setKeepInTray":
 		setBool("KeepInTray", on)
 	case "checkUpdate":

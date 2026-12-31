@@ -31,16 +31,16 @@ public struct Presentation: Equatable, Sendable {
                          tint: .neutral, primaryAction: .connect, primaryActionTitle: "Connect now",
                          showsQuality: false, voiceOver: "Standing by. Will connect automatically.")
         case .connecting:
-            return .init(headline: "Connecting…", detail: "Finding the best route",
+            return .init(headline: "Connecting", detail: "Finding the best route",
                          tint: .neutral, primaryAction: .cancel, primaryActionTitle: "Cancel",
                          showsQuality: false, voiceOver: "Connecting.")
         case .handshaking:
-            return .init(headline: "Connecting…", detail: "Verifying the server",
+            return .init(headline: "Connecting", detail: "Verifying the server",
                          tint: .neutral, primaryAction: .cancel, primaryActionTitle: "Cancel",
                          showsQuality: false, voiceOver: "Verifying the server.")
         case .verifying:
-            return .init(headline: "Connected — confirming…",
-                         detail: "The tunnel is up. Waiting on the extension to report which server and protocol.",
+            return .init(headline: "Confirming",
+                         detail: "The tunnel is up. Waiting to hear which server and protocol it uses.",
                          tint: .neutral, primaryAction: .disconnect, primaryActionTitle: "Disconnect",
                          showsQuality: false,
                          voiceOver: "Connected. Confirming the server and protocol.")
@@ -50,19 +50,19 @@ public struct Presentation: Equatable, Sendable {
                          showsQuality: true,
                          voiceOver: "Protected via \(serverName ?? "your server"). Double tap to disconnect.")
         case .degraded:
-            return .init(headline: "Protected — weak connection",
+            return .init(headline: "Protected, weak connection",
                          detail: "Still encrypted. Quality is poor on this network.",
                          tint: .warning, primaryAction: .disconnect, primaryActionTitle: "Disconnect",
                          showsQuality: true, voiceOver: "Protected, but the connection is weak.")
         case .reasserting, .reconnecting:
-            return .init(headline: "Reconnecting…",
-                         detail: "Your traffic is paused until the tunnel is back — nothing is leaking.",
+            return .init(headline: "Reconnecting",
+                         detail: "Your traffic is paused until the tunnel is back. Nothing is leaking.",
                          tint: .warning, primaryAction: .cancel, primaryActionTitle: "Turn off VPN",
                          showsQuality: false,
                          voiceOver: "Reconnecting. Traffic is blocked, not leaking.")
         case .killSwitchActive:
-            return .init(headline: "Not connected — traffic blocked",
-                         detail: "The kill switch is holding traffic. Nothing will load until you reconnect.",
+            return .init(headline: "Traffic blocked",
+                         detail: "Not connected. The kill switch is on, so nothing loads until you reconnect.",
                          tint: .danger, primaryAction: .retry, primaryActionTitle: "Retry",
                          showsQuality: false,
                          voiceOver: "Traffic blocked by the kill switch. Double tap to retry.")
@@ -74,7 +74,7 @@ public struct Presentation: Equatable, Sendable {
                          primaryAction: .openSettings, primaryActionTitle: "How to finish setup",
                          showsQuality: false, voiceOver: message(for: .notConfigured))
         case .error(let kind):
-            return .init(headline: "Not connected — traffic blocked",
+            return .init(headline: "Traffic blocked",
                          detail: message(for: kind), tint: .danger,
                          primaryAction: kind == .systemDenied ? .openSettings : .retry,
                          primaryActionTitle: kind == .systemDenied ? "Open Settings" : "Retry",
@@ -114,9 +114,9 @@ public extension Presentation.Quality {
     /// Colour used for latency figures in the server list.
     var tint: Color {
         switch self {
-        case .good: return .green
-        case .fair: return .orange
-        case .weak: return .red
+        case .good: return Palette.good
+        case .fair: return Palette.warning
+        case .weak: return Palette.danger
         }
     }
 }
@@ -125,9 +125,9 @@ public extension Presentation.Tint {
     var color: Color {
         switch self {
         case .neutral: return Color.secondary
-        case .good: return Color.green
-        case .warning: return Color.orange
-        case .danger: return Color.red
+        case .good: return Palette.good
+        case .warning: return Palette.warning
+        case .danger: return Palette.danger
         }
     }
 }

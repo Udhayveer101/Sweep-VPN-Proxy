@@ -29,6 +29,7 @@ targets:
     platform: iOS
     sources:
       - Apps/iOS
+      - Apps/iOSShared
       - Apps/Shared
     postBuildScripts:
       - name: Embed signed config bundle if one exists
@@ -49,8 +50,8 @@ targets:
         INFOPLIST_FILE: Apps/iOS/Info.plist
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
         TARGETED_DEVICE_FAMILY: "1,2"
         # The iOS app ships as the WARP build, like the macOS release: the
         # WireGuard Connect path needs a signed server bundle no build carries.
@@ -59,6 +60,8 @@ targets:
       - target: SweepVPN-iOS-Tunnel
         embed: true
       - target: SweepVPN-iOS-Warp
+        embed: true
+      - target: SweepVPN-iOS-Widget
         embed: true
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -76,8 +79,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/iOSTunnel/Tunnel.entitlements
         INFOPLIST_FILE: Apps/iOSTunnel/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -96,13 +99,44 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/iOSWarp/Tunnel.entitlements
         INFOPLIST_FILE: Apps/iOSWarp/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
       - package: SweepVPNKit
         product: SweepVPNKit
+  # Home Screen widget and (iOS 18) Control Center button. It links no Sweep
+  # package on purpose: SweepVPNKit would drag the Go tunnel into a widget.
+  SweepVPN-iOS-Widget:
+    type: app-extension
+    platform: iOS
+    # The shield and the colours are plain SwiftUI, compiled in as files.
+    sources:
+      - Apps/iOSWidget
+      - Apps/iOSShared
+      - path: Kit/Sources/SweepVPNUI/Palette.swift
+        group: Apps/iOSWidget
+      - path: Kit/Sources/SweepVPNUI/SweepShield.swift
+        group: Apps/iOSWidget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.ios.widget
+        CODE_SIGN_ENTITLEMENTS: Apps/iOSWidget/Widget.entitlements
+        INFOPLIST_FILE: Apps/iOSWidget/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
+  SweepVPN-iOS-WidgetTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - Apps/iOSShared
+      - Apps/iOSWidgetTests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.ios.widget.tests
+        INFOPLIST_FILE: Apps/iOSWidgetTests/Info.plist
   SweepVPN-macOS:
     type: application
     platform: macOS
@@ -128,9 +162,10 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.mac
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/App.entitlements
         INFOPLIST_FILE: Apps/macOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: SweepIcon
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
     dependencies:
       - target: SweepVPN-macOS-Tunnel
         embed: true
@@ -159,11 +194,12 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.sweep.vpn.mac
         CODE_SIGN_ENTITLEMENTS: Apps/macOS/Direct.entitlements
         INFOPLIST_FILE: Apps/macOS/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: SweepIcon
         GENERATE_INFOPLIST_FILE: NO
         ENABLE_HARDENED_RUNTIME: YES
         SWEEP_PROXY_ONLY: YES
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -182,8 +218,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/macOSFilter/Filter.entitlements
         INFOPLIST_FILE: Apps/macOSFilter/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
@@ -200,14 +236,17 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Apps/macOSTunnel/Tunnel.entitlements
         INFOPLIST_FILE: Apps/macOSTunnel/Info.plist
         GENERATE_INFOPLIST_FILE: NO
-        MARKETING_VERSION: "1.5.0"
-        CURRENT_PROJECT_VERSION: "9"
+        MARKETING_VERSION: "3.0"
+        CURRENT_PROJECT_VERSION: "29"
     dependencies:
       - package: SweepVPNCore
         product: SweepVPNCore
       - package: SweepVPNKit
         product: SweepVPNKit
 schemes:
+  SweepVPN-iOS-WidgetTests:
+    build: { targets: { SweepVPN-iOS-WidgetTests: [test] } }
+    test: { targets: [SweepVPN-iOS-WidgetTests] }
   SweepVPN-iOS:
     build: { targets: { SweepVPN-iOS: all } }
   SweepVPN-macOS:

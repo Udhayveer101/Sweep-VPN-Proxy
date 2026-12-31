@@ -9,8 +9,7 @@ public struct SetupGuideView: View {
 
     public init(model: VPNViewModel) { self.model = model }
 
-    private struct Step: Identifiable {
-        let id = UUID()
+    private struct Step {
         let title: String
         let detail: String
         let command: String?
@@ -34,38 +33,37 @@ public struct SetupGuideView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text("Finish setup").font(.headline)
-                Spacer()
-                Button("Done") { dismiss() }
-            }
-            .padding(16)
-            Divider()
+        VStack(spacing: 0) {
+            SheetHeader(title: "Finish setup") { dismiss() }
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let status = model.configStatus {
-                        Label(status, systemImage: "info.circle")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    ForEach(Array(steps.enumerated()), id: \.element.id) { index, step in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("\(index + 1). \(step.title)").font(.subheadline.weight(.semibold))
-                            Text(step.detail).font(.caption).foregroundStyle(.secondary)
-                            if let command = step.command {
-                                Text(command)
-                                    .font(.system(.caption2, design: .monospaced))
-                                    .textSelection(.enabled)
-                                    .padding(8)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(.quaternary, in: .rect(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 12) {
+                    if let status = model.configStatus { Text(status).noteStyle().padding(.horizontal, 16) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { index, step in
+                            if index > 0 { RowDivider() }
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("\(index + 1). \(step.title)").fontWeight(.semibold)
+                                Text(step.detail).foregroundStyle(Palette.sub)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if let command = step.command {
+                                    Text(command)
+                                        .font(.system(size: Metrics.note, design: .monospaced))
+                                        .textSelection(.enabled)
+                                        .padding(10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(Palette.fill, in: .rect(cornerRadius: 8, style: .continuous))
+                                }
                             }
+                            .padding(16)
                         }
                     }
+                    .sweepCard()
                 }
-                .padding(16)
+                .padding(.horizontal, 16).padding(.bottom, 24)
             }
         }
-        .frame(minWidth: 420, minHeight: 480)
+        #if os(macOS)
+        .frame(minWidth: 440, minHeight: 520)
+        #endif
     }
 }

@@ -4,33 +4,38 @@ import UIKit
 #endif
 import SweepVPNCore
 
-/// The five-fact home screen: protected state, server, quality, security glyph,
-/// one primary control. Everything else lives behind the gear.
+/// The home screen: the shield, what it means in words, and one button.
+/// Everything else lives behind the gear.
 public struct HomeView: View {
     @ObservedObject public var model: VPNViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(model: VPNViewModel) { self.model = model }
 
     public var body: some View {
-        ZStack {
-            Backdrop(tint: model.presentation.tint, animate: !reduceMotion && model.animateBackdrop)
-            VStack(spacing: 20) {
-                header
-                #if os(macOS)
-                if model.availableUpdate != nil { UpdateBanner(model: model) }
-                #endif
-                Spacer(minLength: 0)
-                if model.proxyOnly {
-                    ProxyHomePanel(model: model)
-                    Spacer(minLength: 0)
-                } else {
-                    vpnBody
+        VStack(spacing: 0) {
+            #if os(macOS)
+            // The title and the gear are in the window's own toolbar.
+            if model.availableUpdate != nil { UpdateBanner(model: model) }
+            if let notice = model.updateNotice {
+                Banner {
+                    Text(notice).frame(maxWidth: .infinity, alignment: .leading)
+                    Button("OK") { model.updateNotice = nil }
                 }
             }
-            .padding(24)
+            #else
+            header
+            #endif
+            if model.proxyOnly { ProxyHomePanel(model: model) } else { ServerHomePanel(model: model) }
         }
+        .sweepPage()
+        #if os(macOS)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) { settingsButton }
+        }
+        .toolbarBackground(Palette.page, for: .windowToolbar)
+        #endif
         .sheet(item: $model.activeSheet) { sheet in
+            Group {
             switch sheet {
             case .settings:     SettingsView(model: model)
             case .serverPicker: ServerPickerView(model: model)
@@ -38,230 +43,267 @@ public struct HomeView: View {
             case .setupGuide:   SetupGuideView(model: model)
             case .onboarding:   OnboardingView(model: model).interactiveDismissDisabled()
             case .connectionLog: ConnectionLogView(model: model)
+            case .checkConnection: CheckConnectionView(session: { [model] in model.sessionSummary() })
             }
+            }
+            .sweepPage()
         }
     }
 
-    @ViewBuilder private var vpnBody: some View {
-        statusPanel
-        serverPill
-        Spacer(minLength: 0)
-        if let note = model.protocolSwitchNote { protocolSwitchRow(note) }
-        if let error = model.lastError { errorRow(error) }
-        primaryButton
+    private var settingsButton: some View {
+        Button { model.activeSheet = .settings } label: {
+            Image(systemName: "gearshape")
+                #if os(iOS)
+                .font(.system(size: 20))
+                .frame(width: 44, height: 44).contentShape(.rect)
+                #endif
+        }
+        .help("Settings")
+        .accessibilityLabel("Settings")
     }
 
-    /// The gear lives in the layout, not in `.toolbar`: a toolbar item is
-    /// silently dropped by scenes that have no toolbar, which is how this
-    /// button went missing entirely.
+    #if os(iOS)
     private var header: some View {
         HStack {
-            Text("Sweep VPN").font(.headline)
+            Text("Sweep VPN").fontWeight(.semibold)
             Spacer()
-            // Permanent, not conditional on an error. A connect that hangs in
-            // "Connecting…" never raises an error banner, so hanging the only
-            // route to the log off that banner made it unreachable in exactly
-            // the case it was needed for.
-            Button { model.activeSheet = .connectionLog } label: {
-                Image(systemName: "text.alignleft").font(.title3)
+            settingsButton.buttonStyle(.plain)
+        }
+        .padding(.leading, 20).padding(.trailing, 10).padding(.top, 8)
+    }
+    #endif
+}
+
+/// Shield, status and controls, laid out the same way for every build. On the
+/// Mac the button sits under the words; on a phone it is within thumb's reach.
+struct HomeLayout<Extra: View, Controls: View, Links: View>: View {
+    let phase: SweepShield.Phase
+    let headline: String
+    var live: String?
+    let detail: String
+    @ViewBuilder var extra: Extra
+    @ViewBuilder var controls: Controls
+    @ViewBuilder var links: Links
+
+    #if os(macOS)
+    private let shield: CGFloat = 154
+    #else
+    private let shield: CGFloat = 170
+    #endif
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer(minLength: 12).frame(maxHeight: 64)
+            SweepShield(phase: phase, width: shield)
+            VStack(spacing: 8) {
+                Text(headline)
+                    .font(.system(size: Metrics.title, weight: .semibold)).tracking(-0.4)
+                if let live {
+                    Text(live).font(.system(size: Metrics.body + 1)).monospacedDigit()
+                }
+                Text(detail)
+                    .font(.system(size: Metrics.body < 17 ? 13 : 16)).lineSpacing(2)
+                    .foregroundStyle(Palette.sub)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 310)
             }
-            .buttonStyle(.plain)
-            .help("Connection log")
-            .accessibilityLabel("Connection log")
-            Button { model.activeSheet = .settings } label: {
-                Image(systemName: "gearshape").font(.title3)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Settings")
+            .multilineTextAlignment(.center)
+            .padding(.top, 34)
+            // Tall enough for the longest usual text, so the button stays put
+            // when the state changes.
+            .frame(minHeight: 150, alignment: .top)
+            extra
+            #if os(macOS)
+            controls.frame(width: 220).padding(.top, 4)
+            Spacer(minLength: 12)
+            #else
+            Spacer(minLength: 12)
+            controls.frame(maxWidth: 420)
+            #endif
+            HStack(spacing: 8) { links }
+                .buttonStyle(TextButtonStyle())
+                .padding(.top, 8)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 12)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Home of the WARP build.
+struct ProxyHomePanel: View {
+    @ObservedObject var model: VPNViewModel
+    @State private var session: SessionSummary?
+
+    private var up: Bool { model.connectionEstablished }
+
+    private var failed: Bool {
+        #if os(macOS)
+        model.gameState.isFailed || model.warpState.isFailed || model.systemProxyError != nil
+        #else
+        model.warpState.isFailed || model.systemProxyError != nil
+        #endif
+    }
+
+    private var phase: SweepShield.Phase {
+        if !model.warpRegistered { return .off }
+        if up { return .on }
+        if model.connectionActive { return .connecting }
+        return failed ? .failed : .off
+    }
+
+    private var headline: String {
+        if !model.warpRegistered { return "Not set up yet" }
+        switch phase {
+        case .on: return "Connected"
+        case .connecting: return "Connecting"
+        case .failed: return "Could not connect"
+        case .off: return "Not connected"
         }
     }
 
-    /// A failed Connect/Retry used to set `lastError` that nothing rendered, so
-    /// the button looked inert. Show it, and let the user dismiss it.
-    private func errorRow(_ error: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(error).font(.caption).multilineTextAlignment(.leading)
-                // Which attempt produced this, so a stale reason is obvious and
-                // a live one says which route was being tried when it broke.
-                if let failure = model.tunnelFailure {
-                    Text([failure.rung.map { "via \($0)" },
-                          failure.at.formatted(date: .omitted, time: .standard)]
-                            .compactMap { $0 }.joined(separator: " · "))
-                        .font(.caption2).foregroundStyle(.secondary)
-                    // The banner names the failure; the log says where in the
-                    // connect it happened. One line of summary is not enough to
-                    // tell a dead relay from an unreachable Worker.
-                    Button("See connection log") { model.activeSheet = .connectionLog }
-                        #if os(macOS)
-                        .buttonStyle(.link).font(.caption2)
-                        #else
-                        .buttonStyle(.borderless).font(.caption2)
-                        #endif
+    /// The failure if there is one, otherwise what the current state means.
+    private var detail: String {
+        if !model.warpRegistered { return "Register this \(DeviceNoun.current) with Cloudflare WARP to begin. It is free." }
+        #if os(macOS)
+        if case .failed(let why) = model.gameState { return why }
+        if let why = model.systemProxyError { return why }
+        if !model.connectionIsGaming, case .failed(let why) = model.warpState { return why }
+        if model.gameState == .starting { return "macOS will ask for Touch ID or your admin password." }
+        if model.gameState == .running { return "Protects this Mac's internet (IPv4), games included. Your local network stays direct." }
+        if model.systemProxyEnabled { return "Apps that use the system proxy go through WARP." }
+        if model.connectionActive { return "Starting WARP." }
+        #else
+        if case .failed(let why) = model.warpState { return why }
+        if let why = model.systemProxyError { return why }
+        if up { return "Everything on this \(DeviceNoun.current) goes through WARP, held steady for games." }
+        if model.connectionActive { return "Starting WARP." }
+        #endif
+        return "Your traffic uses this network directly."
+    }
+
+    private var buttonTitle: String {
+        switch phase {
+        case .on: return "Disconnect"
+        case .connecting: return "Cancel"
+        case .failed: return "Try again"
+        case .off: return "Connect"
+        }
+    }
+
+    var body: some View {
+        HomeLayout(phase: phase, headline: headline, live: up ? session?.line : nil, detail: detail) {
+        } controls: {
+            if model.warpRegistered {
+                Button(buttonTitle) { model.toggleConnection() }
+                    .buttonStyle(PillButtonStyle(solid: !model.connectionActive, size: .main))
+                    .keyboardShortcut(.defaultAction)
+            } else {
+                Button("Set up") { model.activeSheet = .onboarding }
+                    .buttonStyle(PillButtonStyle(solid: true, size: .main))
+                    .keyboardShortcut(.defaultAction)
+            }
+        } links: {
+            if phase == .failed {
+                Button("Connection log") { model.activeSheet = .connectionLog }
+            }
+            if model.warpRegistered {
+                Button("Check connection") { model.activeSheet = .checkConnection }
+            }
+        }
+        .task(id: up) {
+            while up, !Task.isCancelled {
+                session = model.sessionSummary()
+                try? await Task.sleep(for: .seconds(5))
+            }
+            session = nil
+        }
+    }
+}
+
+/// Home of a build that has its own servers.
+struct ServerHomePanel: View {
+    @ObservedObject var model: VPNViewModel
+
+    private var presentation: Presentation { model.presentation }
+
+    private var phase: SweepShield.Phase {
+        if presentation.showsQuality { return .on }
+        if presentation.tint == .danger { return .failed }
+        // Cancel is offered for exactly as long as a connection is being made.
+        return presentation.primaryAction == .cancel || presentation.primaryAction == .disconnect ? .connecting : .off
+    }
+
+    var body: some View {
+        HomeLayout(phase: phase, headline: presentation.headline, live: quality, detail: presentation.detail) {
+            VStack(spacing: 6) {
+                if let route = model.routeDescription {
+                    Text(route).noteStyle().accessibilityLabel("Route in use: \(route)")
+                }
+                Text(security).noteStyle()
+                // Auto-mode fell back to another transport. Said here so a
+                // switch reads as the app working, not the connection breaking.
+                if let note = model.protocolSwitchNote { Text(note).noteStyle() }
+                if let error = model.lastError { errorRow(error) }
+            }
+            .multilineTextAlignment(.center)
+            .padding(.bottom, 14)
+        } controls: {
+            Button(presentation.primaryActionTitle) { model.perform(presentation.primaryAction) }
+                .buttonStyle(PillButtonStyle(solid: ![.cancel, .disconnect].contains(presentation.primaryAction), size: .main))
+                // `isBusy` covers the whole connect, including a relay probe
+                // that can run for tens of seconds. Cancel has to work then.
+                .disabled(model.isBusy && presentation.primaryAction != .cancel)
+        } links: {
+            Button { model.activeSheet = .serverPicker } label: {
+                HStack(spacing: 6) {
+                    Text(serverTitle)
+                    Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Palette.sub)
                 }
             }
-            Spacer(minLength: 0)
-            Button { model.lastError = nil } label: { Image(systemName: "xmark") }
-                .buttonStyle(.plain).accessibilityLabel("Dismiss error")
+            .accessibilityLabel("Server: \(serverTitle). Double tap to change.")
         }
-        .padding(12)
-        .frame(maxWidth: 420)
-        .background(.thinMaterial, in: .rect(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
-    /// Auto-mode fell back to another transport. Shown briefly so a protocol
-    /// switch reads as the app working, not the connection breaking.
-    private func protocolSwitchRow(_ note: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: "arrow.triangle.2.circlepath").foregroundStyle(.blue)
-            Text(note).font(.caption).multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
-        }
-        .padding(12)
-        .frame(maxWidth: 420)
-        .background(.thinMaterial, in: .rect(cornerRadius: 12, style: .continuous))
-        .transition(.opacity)
-        .accessibilityElement(children: .combine)
+    private var quality: String? {
+        guard presentation.showsQuality, let quality = model.quality else { return nil }
+        return "\(quality.rawValue.capitalized) connection"
     }
 
-    private var statusPanel: some View {
-        VStack(spacing: 12) {
-            Image(systemName: model.presentation.tint == .good ? "lock.shield.fill" : "shield.slash")
-                .font(.system(size: 44, weight: .medium))
-                .foregroundStyle(model.presentation.tint.color)
-            Text(model.presentation.headline)
-                .font(.title2.weight(.semibold))
-                .multilineTextAlignment(.center)
-            Text(model.presentation.detail)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if model.presentation.showsQuality, let q = model.quality {
-                QualityRow(quality: q)
-            }
-            if let route = model.routeDescription {
-                Text(route).font(.caption2).foregroundStyle(.secondary)
-                    .accessibilityLabel("Route in use: \(route)")
-            }
-            SecurityGlyphRow(killSwitchArmed: model.killSwitchArmed,
-                             onDemandArmed: model.onDemandArmed,
-                             pqActive: model.pqHybridActive)
-        }
-        .padding(24)
-        .frame(maxWidth: 420)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 24, style: .continuous))
-        .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(model.presentation.voiceOver)
-    }
-
-    /// With no signed bundle there is nothing to pick from, but the pill still
-    /// has to be reachable — its empty state is where the explanation lives.
-    private var pillTitle: String {
+    /// With no signed bundle there is nothing to pick from, but the list still
+    /// has to be reachable: its empty state is where the explanation lives.
+    private var serverTitle: String {
         if model.servers.isEmpty { return "No servers configured" }
         return model.isAutomaticSelected ? "Automatic" : (model.serverName ?? "No server selected")
     }
 
-    private var serverPill: some View {
-        Button { model.activeSheet = .serverPicker } label: {
-            HStack(spacing: 8) {
-                Image(systemName: model.servers.isEmpty ? "exclamationmark.circle"
-                        : (model.isAutomaticSelected ? "bolt.badge.automatic.fill" : "mappin.and.ellipse"))
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(pillTitle)
-                    if let subtitle = model.serverSubtitle {
-                        Text(subtitle).font(.caption2).foregroundStyle(.secondary)
-                    }
+    private var security: String {
+        "Kill switch \(model.killSwitchArmed ? "on" : "off"), auto-connect \(model.onDemandArmed ? "on" : "off"), "
+            + "post-quantum \(model.pqHybridActive ? "on" : "off")"
+    }
+
+    /// A failed Connect used to set `lastError` that nothing rendered, so the
+    /// button looked inert. It names the attempt, so a stale reason is obvious.
+    private func errorRow(_ error: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(error).noteStyle(Palette.ink)
+                if let failure = model.tunnelFailure {
+                    Text((failure.rung.map { "Tried \($0) at " } ?? "At ")
+                         + failure.at.formatted(date: .omitted, time: .standard)).noteStyle()
+                    Button("Connection log") { model.activeSheet = .connectionLog }
+                        .buttonStyle(.plain).font(.system(size: Metrics.note, weight: .semibold))
                 }
-                Image(systemName: "chevron.right").font(.caption)
             }
-            .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(.thinMaterial, in: Capsule())
+            .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+            Button { model.lastError = nil } label: { Image(systemName: "xmark").foregroundStyle(Palette.sub) }
+                .buttonStyle(.plain).accessibilityLabel("Dismiss error")
         }
-        .buttonStyle(.plain)
-        .opacity(model.servers.isEmpty ? 0.7 : 1)
-        .accessibilityLabel("Server: \(pillTitle). Double tap to change.")
-    }
-
-    private var primaryButton: some View {
-        Button { model.perform(model.presentation.primaryAction) } label: {
-            Text(model.presentation.primaryActionTitle)
-                .font(.headline)
-                .frame(maxWidth: .infinity, minHeight: 50)
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(model.presentation.tint == .good ? .green : .accentColor)
-        .controlSize(.large)
+        .padding(12)
         .frame(maxWidth: 420)
-        // `isBusy` covers the whole connect, including a relay probe that can
-        // run for tens of seconds. Disabling the button for all of it left the
-        // user with a dead control and no way out — which is the one moment
-        // Cancel has to work. A cancel is never busy-blocked.
-        .disabled(model.isBusy && model.presentation.primaryAction != .cancel)
-    }
-}
-
-/// Home screen of the proxy-only release: WARP state and the one switch that
-/// matters, instead of a Connect button whose extension this build lacks.
-struct ProxyHomePanel: View {
-    @ObservedObject var model: VPNViewModel
-
-    private var headline: String {
-        if !model.warpRegistered { return "WARP is not set up" }
-        #if os(macOS)
-        if model.systemProxyEnabled { return "This Mac is using WARP" }
-        #else
-        if model.warpState == .running { return "This \(DeviceNoun.current) is using WARP" }
-        if model.warpState == .starting { return "Connecting to WARP…" }
-        #endif
-        if model.options.warpEnabled {
-            if model.warpState == .running { return "WARP is ready" }
-            return model.warpState.isFailed ? "WARP could not start" : "Starting WARP…"
-        }
-        return "Proxy is off"
-    }
-
-    var body: some View {
-        VStack(spacing: 14) {
-            Image(systemName: model.systemProxyEnabled ? "lock.shield.fill" : "shield")
-                .font(.system(size: 44, weight: .medium))
-                .foregroundStyle(model.systemProxyEnabled ? .green : .secondary)
-            Text(headline).font(.title2.weight(.semibold))
-            if let status = model.warpStatusText {
-                Text(status).font(.caption)
-                    .foregroundStyle(model.warpState.isFailed ? .red : .secondary)
-                    .multilineTextAlignment(.center).textSelection(.enabled)
-            }
-            if let why = model.systemProxyError {
-                Text(why).font(.caption).foregroundStyle(.red).multilineTextAlignment(.center)
-            }
-            if model.warpRegistered {
-                Button {
-                    model.setEverythingThroughWarp(!model.systemProxyEnabled)
-                } label: {
-                    Text(model.systemProxyEnabled ? "Stop routing this \(DeviceNoun.current) through WARP"
-                                                  : "Route this \(DeviceNoun.current) through WARP")
-                        .font(.headline).frame(maxWidth: .infinity, minHeight: 44)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(model.systemProxyEnabled ? .red : .accentColor)
-                #if os(macOS)
-                Text("macOS asks for your password each way. For a single app, use Settings ▸ Tor and proxy.")
-                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                #else
-                Text("iOS asks once to add a VPN configuration. It stays on after you close Sweep; turn it off here or in Settings ▸ VPN.")
-                    .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                #endif
-            } else {
-                Button("Set up WARP") { model.activeSheet = .onboarding }
-                    .buttonStyle(.borderedProminent).controlSize(.large)
-            }
-        }
-        .padding(24)
-        .frame(maxWidth: 420)
-        .background(.ultraThinMaterial, in: .rect(cornerRadius: 24, style: .continuous))
+        .sweepCard()
     }
 }
 
@@ -276,81 +318,16 @@ enum DeviceNoun {
     }
 }
 
-/// One slow gradient keyed to state. Motion is gated by Reduce Motion and by
-/// power state — an always-animating blurred backdrop is a real battery cost.
-struct Backdrop: View {
-    let tint: Presentation.Tint
-    let animate: Bool
-    @State private var phase = false
-
-    /// The tint is a hint, not a wash: the state is already carried by the icon,
-    /// the headline and the button. A heavy gradient hurts contrast for the text
-    /// sitting on it and costs GPU time on an always-visible surface.
-    private var strength: Double { tint == .neutral ? 0.06 : 0.14 }
+/// A line at the top of the window that needs an answer.
+struct Banner<Content: View>: View {
+    @ViewBuilder var content: Content
 
     var body: some View {
-        ZStack {
-            Color(nsColorOrSystemBackground)
-            LinearGradient(colors: [tint.color.opacity(strength),
-                                    Color.clear,
-                                    tint.color.opacity(strength * 0.5)],
-                           startPoint: phase ? .topLeading : .bottomTrailing,
-                           endPoint: phase ? .bottomTrailing : .topLeading)
-        }
-        .ignoresSafeArea()
-        .animation(animate ? .easeInOut(duration: 14).repeatForever(autoreverses: true) : nil,
-                   value: phase)
-        .onAppear { if animate { phase.toggle() } }
-    }
-
-    private var nsColorOrSystemBackground: Color {
-        #if os(macOS)
-        Color(nsColor: .windowBackgroundColor)
-        #else
-        Color(uiColor: .systemBackground)
-        #endif
-    }
-}
-
-struct QualityRow: View {
-    let quality: Presentation.Quality
-    var body: some View {
-        HStack(spacing: 6) {
-            ForEach(0..<3, id: \.self) { i in
-                Capsule()
-                    .fill(i < bars ? Color.primary.opacity(0.8) : Color.primary.opacity(0.15))
-                    .frame(width: 16, height: 6)
-            }
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Connection quality: \(label)")
-    }
-    private var bars: Int { quality == .good ? 3 : quality == .fair ? 2 : 1 }
-    private var label: String { quality.rawValue.capitalized }
-}
-
-/// Small, honest security row — not a dashboard.
-struct SecurityGlyphRow: View {
-    let killSwitchArmed: Bool
-    let onDemandArmed: Bool
-    let pqActive: Bool
-    var body: some View {
-        HStack(spacing: 14) {
-            glyph("lock.fill", "Kill switch", killSwitchArmed)
-            glyph("bolt.horizontal.fill", "Auto-connect", onDemandArmed)
-            glyph("atom", "Post-quantum", pqActive)
-        }
-        .font(.caption2)
-        .lineLimit(1)
-        .minimumScaleFactor(0.8)
-        .foregroundStyle(.secondary)
-    }
-    private func glyph(_ system: String, _ title: String, _ on: Bool) -> some View {
-        Label(title, systemImage: on ? system : "\(system.replacingOccurrences(of: ".fill", with: "")).slash")
-            .labelStyle(.titleAndIcon)
-            .opacity(on ? 1 : 0.45)
-            .accessibilityLabel("\(title): \(on ? "on" : "off")")
+        HStack(spacing: 8) { content }
+            .buttonStyle(PillButtonStyle())
+            .padding(.leading, 16).padding(.trailing, 10).padding(.vertical, 10)
+            .sweepCard()
+            .padding(.horizontal, 16).padding(.bottom, 8)
     }
 }
 
@@ -361,25 +338,32 @@ struct UpdateBanner: View {
     @ObservedObject var model: VPNViewModel
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle.fill").foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Version \(model.availableUpdate?.version ?? "") is available")
-                    .font(.callout.weight(.medium))
-                if case .downloading = model.updateState {
-                    Text("Downloading and verifying…").font(.caption).foregroundStyle(.secondary)
-                } else if case .failed(let why) = model.updateState {
-                    Text(why).font(.caption).foregroundStyle(.red)
-                }
+        Banner {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Version \(model.availableUpdate?.version ?? "") is available").fontWeight(.medium)
+                UpdateProgress(state: model.updateState)
             }
             Spacer(minLength: 0)
-            Button("Update") { model.installUpdate() }
-                .disabled(model.updateState == .downloading)
             Button("Later") { model.snoozeUpdate() }
-                .buttonStyle(.plain).font(.callout).foregroundStyle(.secondary)
+            Button("Update") { model.installUpdate() }
+                .buttonStyle(PillButtonStyle(solid: true))
+                .disabled(model.updateState == .downloading || model.updateState == .installing)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// What the updater is doing, in the banner and in Settings.
+struct UpdateProgress: View {
+    let state: VPNViewModel.UpdateState
+
+    var body: some View {
+        switch state {
+        case .idle: EmptyView()
+        case .checking: Text("Checking.").noteStyle()
+        case .downloading: Text("Downloading and verifying.").noteStyle()
+        case .installing: Text("Installing. Sweep VPN will restart.").noteStyle()
+        case .failed(let why): Text(why).noteStyle(Palette.danger)
+        }
     }
 }
 #endif

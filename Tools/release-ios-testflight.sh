@@ -3,7 +3,7 @@
 #
 # There is no CI for this: the packet-tunnel entitlement needs a paid team, and
 # `xcodebuild -allowProvisioningUpdates` fails with our ASC key ("Authentication
-# failed") even though the REST API works. So signing is manual: the three
+# failed") even though the REST API works. So signing is manual: the four
 # App Store profiles below, resolved per target by bundle identifier.
 #
 # Env: VERSION / BUILD_NUMBER default to what project.yml already says.
@@ -36,6 +36,7 @@ profile() {
 PP_APP=$(profile com.sweep.vpn.ios)
 PP_TUNNEL=$(profile com.sweep.vpn.ios.tunnel)
 PP_WARP=$(profile com.sweep.vpn.ios.warp)
+PP_WIDGET=$(profile com.sweep.vpn.ios.widget)
 
 [ -d DataPlane/SweepWarp.xcframework ] || DataPlane/warpmobile/build.sh
 rm -rf "$OUT" && mkdir -p "$OUT"
@@ -50,6 +51,7 @@ xcodebuild -project SweepVPN.xcodeproj -scheme SweepVPN-iOS -configuration Relea
   SWEEP_PP_com_sweep_vpn_ios="$PP_APP" \
   SWEEP_PP_com_sweep_vpn_ios_tunnel="$PP_TUNNEL" \
   SWEEP_PP_com_sweep_vpn_ios_warp="$PP_WARP" \
+  SWEEP_PP_com_sweep_vpn_ios_widget="$PP_WIDGET" \
   archive | tail -3
 
 cat > "$OUT/export.plist" <<PLIST
@@ -64,6 +66,7 @@ cat > "$OUT/export.plist" <<PLIST
     <key>com.sweep.vpn.ios</key><string>Sweep iOS AppStore</string>
     <key>com.sweep.vpn.ios.tunnel</key><string>Sweep iOS Tunnel AppStore</string>
     <key>com.sweep.vpn.ios.warp</key><string>Sweep iOS Warp AppStore</string>
+    <key>com.sweep.vpn.ios.widget</key><string>Sweep iOS Widget AppStore</string>
   </dict>
 </dict></plist>
 PLIST

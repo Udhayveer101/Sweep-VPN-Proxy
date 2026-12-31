@@ -86,6 +86,22 @@ final class MacUISnapshotTests: XCTestCase {
         return image
     }
 
+    /// A screen as it looks in its window, in light and in dark.
+    func renderBoth(_ view: some View, size: CGSize, name: String) throws -> NSImage {
+        func shot(_ appearance: NSAppearance.Name, _ scheme: ColorScheme, _ suffix: String) throws -> NSImage {
+            var image: Result<NSImage, Error>!
+            NSAppearance(named: appearance)!.performAsCurrentDrawingAppearance {
+                image = Result { try render(view.sweepPage().environment(\.colorScheme, scheme),
+                                            size: size, name: name + suffix) }
+            }
+            return try image.get()
+        }
+        let light = try shot(.aqua, .light, "")
+        let dark = try shot(.darkAqua, .dark, "-dark")
+        XCTAssertNotEqual(try pixels(of: light), try pixels(of: dark), "\(name) ignores dark mode")
+        return light
+    }
+
     func testMenuBarHomeRendersInEveryImportantState() throws {
         let states: [(String, TunnelState, ProtocolRung?, Presentation.Quality?)] = [
             ("home-disconnected", .disconnected, nil, nil),
@@ -102,7 +118,7 @@ final class MacUISnapshotTests: XCTestCase {
                 XCTAssertEqual(model.routeDescription == nil, rung == .wireGuardUDP,
                                "a fallback route must be named on screen")
             }
-            try render(HomeView(model: model), size: CGSize(width: 380, height: 460), name: name)
+            _ = try renderBoth(HomeView(model: model), size: CGSize(width: 420, height: 620), name: name)
         }
     }
 
@@ -130,23 +146,100 @@ final class MacUISnapshotTests: XCTestCase {
         XCTAssertEqual(pinned.id, "home-1")
     }
 
-    /// Settings uses `.formStyle(.grouped)`, which does not lay out in an
-    /// off-screen render pass, so this is NOT a visual check — it only proves the
-    /// view and its macOS-only section construct and expose the right extension
-    /// identifiers. The macOS Settings layout itself is unverified here; it needs
-    /// a look at the running app.
-    func testSettingsConstructsWithTheMacSection() throws {
+    func testSettingsRenders() throws {
         let model = makeModel(state: .disconnected, servers: servers())
-        XCTAssertEqual(model.tunnelExtensionID, "com.sweep.vpn.mac.tunnel")
-        XCTAssertEqual(model.filterExtensionID, "com.sweep.vpn.mac.filter")
-        _ = SettingsView(model: model).body
-        _ = MacSettingsSection(model: model, tunnelExtensionID: model.tunnelExtensionID,
-                               filterExtensionID: model.filterExtensionID).body
+        _ = try renderBoth(VStack(spacing: 0) {
+            SheetHeader(title: "Settings") {}
+            SettingsView(model: model).content
+            Spacer(minLength: 0)
+        }, size: CGSize(width: 440, height: 600), name: "settings")
+        _ = try renderBoth(MacSettingsSection(model: model, showsConnectionToggles: true).padding(20),
+                           size: CGSize(width: 440, height: 260), name: "settings-general")
+    }
+
+    func testRemainingSheetsRender() throws {
+        let model = makeModel(state: .disconnected, servers: servers())
+        let size = CGSize(width: 560, height: 520)
+        _ = try renderBoth(ConnectionLogView(model: model), size: size, name: "log-empty")
+        _ = try renderBoth(PublicRelayPickerView(model: model), size: size, name: "relays-empty")
+        _ = try renderBoth(ServerPickerView(model: model).content, size: size, name: "servers")
+    }
+
+    /// Gaming mode is the only way to connect. The test host has no bundled
+    /// usque, so the start fails, and *which* mode failed says which one Connect
+    /// asked for: it must be gaming mode, never the proxy.
+    func testConnectAlwaysStartsGamingMode() {
+        let model = makeModel(state: .disconnected, servers: servers())
+        defer { model.setEverythingThroughWarp(false) }
+
+        model.toggleConnection()
+        XCTAssertTrue(model.gameState.isFailed, "Connect must start gaming mode")
+        XCTAssertFalse(model.options.warpEnabled, "Connect must not start the proxy's WARP")
+        XCTAssertFalse(model.options.localProxyEnabled, "Connect must not start the local proxy")
+        XCTAssertFalse(model.connectionActive, "a failed start leaves the button on Connect")
+
+        model.toggleConnection()   // a retry goes the same way
+        XCTAssertTrue(model.gameState.isFailed)
+        XCTAssertFalse(model.options.warpEnabled)
+    }
+
+    func testConnectedStatesDisconnect() {
+        let model = makeModel(state: .disconnected, servers: servers())
+        model.gameState = .running
+        XCTAssertTrue(model.connectionActive)
+        XCTAssertTrue(model.connectionEstablished)
+        model.gameState = .starting
+        XCTAssertTrue(model.connectionActive)
+        XCTAssertFalse(model.connectionEstablished)
+        model.gameState = .failed("no")
+        XCTAssertFalse(model.connectionActive)
+    }
+
+    func testProxyHomePanelRendersEachState() throws {
+        let model = makeModel(state: .disconnected, servers: servers())
+        model.warpRegistered = true
+        func shot(_ name: String) throws -> NSImage {
+            try renderBoth(ProxyHomePanel(model: model), size: CGSize(width: 420, height: 592), name: name)
+        }
+        let idle = try shot("proxy-home-idle")
+        model.gameState = .starting
+        _ = try shot("proxy-home-starting")
+        model.gameState = .running
+        let gaming = try shot("proxy-home-gaming")
+        model.gameState = .failed("The WARP tunnel would not start. Check Settings ▸ Set up again.")
+        _ = try shot("proxy-home-failed")
+        XCTAssertNotEqual(try pixels(of: idle), try pixels(of: gaming),
+                          "the panel does not follow the connection state")
+    }
+
+    func testCheckConnectionRendersEachState() throws {
+        func shot(_ name: String, _ set: (CheckConnectionModel) -> Void) throws -> NSImage {
+            let model = CheckConnectionModel()
+            set(model)
+            let now = Date()
+            return try renderBoth(CheckConnectionView(model: model, session: {
+                SessionSummary(since: now.addingTimeInterval(-72 * 60), now: now, bytes: 340_000_000)
+            }).content, size: CGSize(width: 440, height: 500), name: name)
+        }
+        let checking = try shot("check-checking") { _ in }
+        let protected = try shot("check-protected") {
+            $0.phase = .known(.init(warp: true, country: "IN"))
+            $0.speed = .done(down: 84.2, up: 9.4, label: "Measured with VPN")
+        }
+        _ = try shot("check-unprotected") { $0.phase = .known(.init(warp: false, country: "IN")) }
+        _ = try shot("check-unknown") { $0.phase = .unknown; $0.speed = .uploading(down: 22) }
+        XCTAssertNotEqual(try pixels(of: checking), try pixels(of: protected))
     }
 
     func testOnboardingRenders() throws {
         let model = makeModel(state: .disconnected, servers: servers())
-        try render(OnboardingView(model: model), size: CGSize(width: 460, height: 640), name: "onboarding")
+        _ = try renderBoth(OnboardingView(model: model), size: CGSize(width: 440, height: 640), name: "onboarding")
+        // The steps are in a scroll view, which an off-screen render leaves out.
+        for registered in [false, true] {
+            model.warpRegistered = registered
+            _ = try renderBoth(WarpSetupGuide(model: model, close: {}).page.content,
+                               size: CGSize(width: 440, height: 640), name: "setup-\(registered)")
+        }
     }
 }
 #endif
